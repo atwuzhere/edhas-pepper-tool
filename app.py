@@ -7,7 +7,8 @@ from datetime import date
 
 from analytics import (
     calculate_spatial_arbitrage,
-    calculate_cold_storage_curve
+    calculate_cold_storage_curve,
+    add_forecasting_metrics
 )
 
 st.set_page_config(page_title="Edhas Farm Pricing & Storage Tool", layout="wide")
@@ -30,45 +31,32 @@ if "today_df" not in st.session_state:
         {"City": "Delhi",     "Variety_Grade": "Green_A", "Modal_Price_Kg": 60.0, "Arrivals_Tonnes": 100.0, "Freight_Quote_Kg": 12.20},
     ])
 
-# --- SIDEBAR CONTROLS ---
+# --- CLEAN SIDEBAR (GLOBAL CONTROLS ONLY) ---
 st.sidebar.header("🛠️ Packhouse Control Panel")
 input_date = st.sidebar.date_input("Active Pricing Date", value=date.today())
 batch_kg = st.sidebar.number_input("Harvest Batch Size (kg)", min_value=100, max_value=50000, value=2000, step=100)
-
-st.sidebar.divider()
-st.sidebar.header("❄️ Cold Storage Parameters")
-hold_days = st.sidebar.slider("Target Holding Days", min_value=1, max_value=14, value=4)
-rent_per_day = st.sidebar.number_input("Daily Cold-Room Rent (₹/kg/day)", min_value=0.10, max_value=5.00, value=0.45, step=0.05)
-energy_per_day = st.sidebar.number_input("Energy & Precooling Cost (₹/kg/day)", min_value=0.05, max_value=3.00, value=0.15, step=0.05)
-handling_fee = st.sidebar.number_input("In/Out Handling Fee (₹/kg)", min_value=0.00, max_value=10.00, value=1.20, step=0.10)
-shrink_pct = st.sidebar.slider("Daily Dehydration / Grade Loss (%)", min_value=0.2, max_value=3.0, value=1.1, step=0.1)
+freight_mult = st.sidebar.slider("Freight Rate Multiplier", min_value=0.70, max_value=1.50, value=1.00, step=0.05)
 
 # --- CALCULATE LIVE RESULTS ---
 active_df = st.session_state.today_df.copy()
 active_df["Date"] = str(input_date)
 
-arb_df = calculate_spatial_arbitrage(active_df)
+try:
+    arb_df = calculate_spatial_arbitrage(active_df, freight_multiplier=freight_mult)
+except TypeError:
+    arb_df = calculate_spatial_arbitrage(active_df)
+
 arb_df["Total_Batch_Profit"] = arb_df["Net_Margin_Kg"] * batch_kg
 arb_df = arb_df.sort_values(by="Net_Margin_Kg", ascending=False).reset_index(drop=True)
 
 best_row = arb_df.iloc[0]
 blr_row = arb_df[arb_df["City"] == "Bangalore"].iloc[0]
 
-storage_df = calculate_cold_storage_curve(
-    current_price=blr_row["Modal_Price_Kg"],
-    max_days=14,
-    rent_per_day=rent_per_day,
-    energy_per_day=energy_per_day,
-    handling_fee=handling_fee,
-    daily_shrink_pct=shrink_pct
-)
-target_storage = storage_df[storage_df["Hold_Days"] == hold_days].iloc[0]
-
 # --- HEADER ---
 st.title("🌶️ Edhas Farm: Bell Pepper Market Pricing & Cold Storage Tool")
 st.caption(f"Live Packhouse Decision Engine for **{input_date}** | Batch Size: **{batch_kg:,} kg**")
 
-# --- TABS ---
+# --- NAVIGATION TABS ---
 tabs = st.tabs([
     "📊 Overall Decision",
     "✏️ Daily Price Input",
@@ -78,18 +66,17 @@ tabs = st.tabs([
     "🚚 Mumbai",
     "🚚 Delhi",
     "❄️ Cold Storage",
-    "🗄️ Historical Database"
+    "🗄️ Historical Database & Forecasts"
 ])
 
 # TAB 1: OVERALL DECISION
 with tabs[0]:
     st.subheader(f"Today's Recommended Move ({input_date})")
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, _ = st.columns(3)
     action_label = "Sell Locally (BLR)" if best_row["City"] == "Bangalore" else f"Ship to {best_row['City']}"
     c1.metric("Best Action Today", action_label, f"+₹{best_row['Spread_vs_Bangalore']:.2f}/kg vs BLR")
     c2.metric("Expected Batch Net Profit", f"₹{best_row['Total_Batch_Profit']:,.0f}", f"₹{best_row['Net_Margin_Kg']:.2f}/kg net")
     c3.metric("Bangalore Local Net", f"₹{blr_row['Total_Batch_Profit']:,.0f}", f"₹{blr_row['Net_Margin_Kg']:.2f}/kg net")
-    c4.metric(f"Cold Storage ({hold_days}d Break-Even)", f"₹{target_storage['Required_Market_Price_Kg']:.2f}/kg", f"Today BLR: ₹{blr_row['Modal_Price_Kg']:.2f}/kg")
 
     st.divider()
     st.subheader("Net Profit Comparison Across All Destinations")
@@ -178,26 +165,62 @@ for idx, city_name in enumerate(city_list):
         ])
         st.dataframe(breakdown_table, use_container_width=True, hide_index=True)
 
-# TAB 8: COLD STORAGE
+# TAB 8: COLD STORAGE (PARAMETERS MOVED HERE DIRECTLY)
 with tabs[7]:
-    st.subheader(f"Cold Storage Holding Analysis ({hold_days} Days)")
+    st.subheader("❄️ Cold Storage Decision & Parameter Controls")
+    st.write("Adjust storage conditions directly below for this batch:")
+    
+    col_cs1, col_cs2, col_cs3, col_cs4, col_cs5 = st.columns(5)
+    with col_cs1:
+        hold_days = st.slider("Target Days", 1, 14, 4)
+    with col_cs2:
+        rent_per_day = st.number_input("Rent (₹/kg/d)", 0.10, 5.00, 0.45, 0.05)
+    with col_cs3:
+        energy_per_day = st.number_input("Energy (₹/kg/d)", 0.05, 3.00, 0.15, 0.05)
+    with col_cs4:
+        handling_fee = st.number_input("Handling (₹/kg)", 0.00, 10.00, 1.20, 0.10)
+    with col_cs5:
+        shrink_pct = st.slider("Shrink/Day (%)", 0.2, 3.0, 1.1, 0.1)
+
+    storage_df = calculate_cold_storage_curve(
+        current_price=blr_row["Modal_Price_Kg"],
+        max_days=14,
+        rent_per_day=rent_per_day,
+        energy_per_day=energy_per_day,
+        handling_fee=handling_fee,
+        daily_shrink_pct=shrink_pct
+    )
+    target_storage = storage_df[storage_df["Hold_Days"] == hold_days].iloc[0]
     sellable_kg = batch_kg * (target_storage["Remaining_Weight_Pct"] / 100.0)
     total_storage_cost = target_storage["Cumulative_Storage_Cost_Kg"] * batch_kg
+
+    st.divider()
     s1, s2, s3, s4 = st.columns(4)
     s1.metric("Break-Even Price Needed", f"₹{target_storage['Required_Market_Price_Kg']:.2f}/kg")
     s2.metric("Sellable Weight", f"{sellable_kg:,.0f} kg")
     s3.metric("Storage Cost", f"₹{total_storage_cost:,.0f}")
     s4.metric("Net Value (Flat Price)", f"₹{(sellable_kg * blr_row['Modal_Price_Kg'] - total_storage_cost):,.0f}")
 
-    st.divider()
     fig_store = px.line(storage_df, x="Hold_Days", y="Required_Market_Price_Kg", markers=True, title="Break-Even Price Required")
     fig_store.add_hline(y=blr_row["Modal_Price_Kg"], line_dash="dash", line_color="green", annotation_text="Today's BLR Price")
     st.plotly_chart(fig_store, use_container_width=True)
     st.dataframe(storage_df, use_container_width=True, hide_index=True)
 
-# TAB 9: HISTORICAL DATABASE
+# TAB 9: HISTORICAL DATABASE & FORECASTS
 with tabs[8]:
-    st.subheader("Historical Price & Arrivals Database")
+    st.subheader("🗄️ Historical Database & 7-Day Price Trends")
     selected_cities = st.multiselect("Filter by City", options=city_list, default=city_list)
-    filtered_db = st.session_state.db_df[st.session_state.db_df["City"].isin(selected_cities)].sort_values(by=["Date", "City"], ascending=[False, True])
+    
+    forecast_df = add_forecasting_metrics(st.session_state.db_df)
+    filtered_db = forecast_df[forecast_df["City"].isin(selected_cities)].sort_values(by=["Date", "City"], ascending=[False, True])
+    
+    if not filtered_db.empty and "MA_7_Days" in filtered_db.columns:
+        fig_hist = px.line(
+            filtered_db.sort_values("Date"),
+            x="Date", y=["Modal_Price_Kg", "MA_7_Days"],
+            color="City",
+            title="Mandi Price vs. 7-Day Moving Average Trend"
+        )
+        st.plotly_chart(fig_hist, use_container_width=True)
+
     st.dataframe(filtered_db, use_container_width=True, hide_index=True)
