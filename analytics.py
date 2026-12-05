@@ -1,12 +1,12 @@
 import pandas as pd
 import numpy as np
 
-def calculate_spatial_arbitrage(df):
+def calculate_spatial_arbitrage(df, freight_multiplier=1.0):
     results = []
     for _, row in df.iterrows():
         city = row["City"]
         price = row["Modal_Price_Kg"]
-        freight = row["Freight_Quote_Kg"]
+        freight = row["Freight_Quote_Kg"] * freight_multiplier
         
         cess_comm = price * 0.05
         transit_shrink = price * 0.02
@@ -48,3 +48,17 @@ def calculate_cold_storage_curve(current_price, max_days=14, rent_per_day=0.45, 
             "Required_Market_Price_Kg": required_price
         })
     return pd.DataFrame(data)
+
+def add_forecasting_metrics(db_df):
+    if db_df.empty or "Date" not in db_df.columns:
+        return db_df
+    df = db_df.sort_values(by=["City", "Date"]).copy()
+    df["Date"] = pd.to_datetime(df["Date"])
+    
+    # Calculate 7-day moving average per city
+    df["MA_7_Days"] = df.groupby("City")["Modal_Price_Kg"].transform(lambda x: x.rolling(window=7, min_periods=1).mean())
+    
+    # Volatility / Trend Flag
+    df["Price_vs_MA7_%"] = ((df["Modal_Price_Kg"] - df["MA_7_Days"]) / df["MA_7_Days"]) * 100
+    df["Trend_Signal"] = df["Price_vs_MA7_%"].apply(lambda x: "🔥 Bullish Spike" if x > 5 else ("⚠️ Bearish Dip" if x < -5 else "Stable"))
+    return df
