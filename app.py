@@ -72,7 +72,7 @@ tabs = st.tabs([
 # TAB 1: OVERALL DECISION
 with tabs[0]:
     st.subheader(f"Today's Recommended Move ({input_date})")
-    c1, c2, c3, _ = st.columns(3)
+    c1, c2, c3 = st.columns(3)
     action_label = "Sell Locally (BLR)" if best_row["City"] == "Bangalore" else f"Ship to {best_row['City']}"
     c1.metric("Best Action Today", action_label, f"+₹{best_row['Spread_vs_Bangalore']:.2f}/kg vs BLR")
     c2.metric("Expected Batch Net Profit", f"₹{best_row['Total_Batch_Profit']:,.0f}", f"₹{best_row['Net_Margin_Kg']:.2f}/kg net")
