@@ -31,8 +31,25 @@ if "today_df" not in st.session_state:
         {"City": "Delhi",     "Variety_Grade": "Green_A", "Modal_Price_Kg": 60.0, "Arrivals_Tonnes": 100.0, "Freight_Quote_Kg": 12.20},
     ])
 
-# --- CLEAN SIDEBAR (GLOBAL CONTROLS ONLY) ---
-st.sidebar.header("🛠️ Packhouse Control Panel")
+# --- SIDEBAR: NAVIGATION & CONTROLS ---
+st.sidebar.header("📍 Navigation")
+selected_view = st.sidebar.radio(
+    "Select View",
+    [
+        "📊 Overall Decision",
+        "✏️ Daily Price Input",
+        "📍 Bangalore (Local)",
+        "🚚 Chennai",
+        "🚚 Hyderabad",
+        "🚚 Mumbai",
+        "🚚 Delhi",
+        "❄️ Cold Storage",
+        "🗄️ Historical Database & Forecasts"
+    ]
+)
+
+st.sidebar.divider()
+st.sidebar.header("🛠️ Packhouse Controls")
 input_date = st.sidebar.date_input("Active Pricing Date", value=date.today())
 batch_kg = st.sidebar.number_input("Harvest Batch Size (kg)", min_value=100, max_value=50000, value=2000, step=100)
 freight_mult = st.sidebar.slider("Freight Rate Multiplier", min_value=0.70, max_value=1.50, value=1.00, step=0.05)
@@ -55,22 +72,12 @@ blr_row = arb_df[arb_df["City"] == "Bangalore"].iloc[0]
 # --- HEADER ---
 st.title("🌶️ Edhas Farm: Bell Pepper Market Pricing & Cold Storage Tool")
 st.caption(f"Live Packhouse Decision Engine for **{input_date}** | Batch Size: **{batch_kg:,} kg**")
+st.divider()
 
-# --- NAVIGATION TABS ---
-tabs = st.tabs([
-    "📊 Overall Decision",
-    "✏️ Daily Price Input",
-    "📍 Bangalore (Local)",
-    "🚚 Chennai",
-    "🚚 Hyderabad",
-    "🚚 Mumbai",
-    "🚚 Delhi",
-    "❄️ Cold Storage",
-    "🗄️ Historical Database & Forecasts"
-])
-
-# TAB 1: OVERALL DECISION
-with tabs[0]:
+# ==========================================
+# VIEW 1: OVERALL DECISION
+# ==========================================
+if selected_view == "📊 Overall Decision":
     st.subheader(f"Today's Recommended Move ({input_date})")
     c1, c2, c3 = st.columns(3)
     action_label = "Sell Locally (BLR)" if best_row["City"] == "Bangalore" else f"Ship to {best_row['City']}"
@@ -89,8 +96,10 @@ with tabs[0]:
     st.plotly_chart(fig, use_container_width=True)
     st.dataframe(arb_df[["City", "Modal_Price_Kg", "Effective_Freight", "Gross_Deductions", "Net_Margin_Kg", "Total_Batch_Profit", "Spread_vs_Bangalore"]], use_container_width=True, hide_index=True)
 
-# TAB 2: DAILY PRICE INPUT
-with tabs[1]:
+# ==========================================
+# VIEW 2: DAILY PRICE INPUT
+# ==========================================
+elif selected_view == "✏️ Daily Price Input":
     st.subheader("Enter Today's Mandi Prices & Freight Quotes")
     col_btn1, col_btn2, _ = st.columns([1.5, 1.5, 4])
     with col_btn1:
@@ -137,36 +146,46 @@ with tabs[1]:
         st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
         st.success(f"Saved {input_date} prices to database!")
 
-# TABS 3 TO 7: INDIVIDUAL CITIES
-city_list = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
-for idx, city_name in enumerate(city_list):
-    with tabs[idx + 2]:
-        city_data = arb_df[arb_df["City"] == city_name].iloc[0]
-        gross_rev = city_data["Modal_Price_Kg"] * batch_kg
-        total_freight = city_data["Effective_Freight"] * batch_kg
-        total_deductions = city_data["Gross_Deductions"] * batch_kg
-        total_pack = city_data["Packaging_Cost_Kg"] * batch_kg
-        net_profit = city_data["Total_Batch_Profit"]
+# ==========================================
+# VIEWS 3 TO 7: INDIVIDUAL CITIES
+# ==========================================
+elif selected_view in ["📍 Bangalore (Local)", "🚚 Chennai", "🚚 Hyderabad", "🚚 Mumbai", "🚚 Delhi"]:
+    city_map = {
+        "📍 Bangalore (Local)": "Bangalore",
+        "🚚 Chennai": "Chennai",
+        "🚚 Hyderabad": "Hyderabad",
+        "🚚 Mumbai": "Mumbai",
+        "🚚 Delhi": "Delhi"
+    }
+    city_name = city_map[selected_view]
+    city_data = arb_df[arb_df["City"] == city_name].iloc[0]
+    gross_rev = city_data["Modal_Price_Kg"] * batch_kg
+    total_freight = city_data["Effective_Freight"] * batch_kg
+    total_deductions = city_data["Gross_Deductions"] * batch_kg
+    total_pack = city_data["Packaging_Cost_Kg"] * batch_kg
+    net_profit = city_data["Total_Batch_Profit"]
 
-        st.subheader(f"{city_name} — Batch Profit & Cost Breakdown ({batch_kg:,} kg)")
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Gross Revenue", f"₹{gross_rev:,.0f}", f"₹{city_data['Modal_Price_Kg']:.2f}/kg")
-        m2.metric("Total Costs & Losses", f"-₹{(total_freight + total_deductions + total_pack):,.0f}")
-        m3.metric("Net Batch Profit", f"₹{net_profit:,.0f}", f"₹{city_data['Net_Margin_Kg']:.2f}/kg")
-        m4.metric("vs. Bangalore", f"{city_data['Spread_vs_Bangalore']:+.2f}/kg")
+    st.subheader(f"{city_name} — Batch Profit & Cost Breakdown ({batch_kg:,} kg)")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Gross Revenue", f"₹{gross_rev:,.0f}", f"₹{city_data['Modal_Price_Kg']:.2f}/kg")
+    m2.metric("Total Costs & Losses", f"-₹{(total_freight + total_deductions + total_pack):,.0f}")
+    m3.metric("Net Batch Profit", f"₹{net_profit:,.0f}", f"₹{city_data['Net_Margin_Kg']:.2f}/kg")
+    m4.metric("vs. Bangalore", f"{city_data['Spread_vs_Bangalore']:+.2f}/kg")
 
-        st.divider()
-        breakdown_table = pd.DataFrame([
-            {"Line Item": "Gross Mandi Sale Value", "Per Kg (₹)": city_data["Modal_Price_Kg"], "Total Batch (₹)": gross_rev},
-            {"Line Item": "Freight & Transport", "Per Kg (₹)": -city_data["Effective_Freight"], "Total Batch (₹)": -total_freight},
-            {"Line Item": "Mandi Cess, Commission & Shrink", "Per Kg (₹)": -city_data["Gross_Deductions"], "Total Batch (₹)": -total_deductions},
-            {"Line Item": "Grading & Packaging", "Per Kg (₹)": -city_data["Packaging_Cost_Kg"], "Total Batch (₹)": -total_pack},
-            {"Line Item": "NET TAKE-HOME PROFIT", "Per Kg (₹)": city_data["Net_Margin_Kg"], "Total Batch (₹)": net_profit},
-        ])
-        st.dataframe(breakdown_table, use_container_width=True, hide_index=True)
+    st.divider()
+    breakdown_table = pd.DataFrame([
+        {"Line Item": "Gross Mandi Sale Value", "Per Kg (₹)": city_data["Modal_Price_Kg"], "Total Batch (₹)": gross_rev},
+        {"Line Item": "Freight & Transport", "Per Kg (₹)": -city_data["Effective_Freight"], "Total Batch (₹)": -total_freight},
+        {"Line Item": "Mandi Cess, Commission & Shrink", "Per Kg (₹)": -city_data["Gross_Deductions"], "Total Batch (₹)": -total_deductions},
+        {"Line Item": "Grading & Packaging", "Per Kg (₹)": -city_data["Packaging_Cost_Kg"], "Total Batch (₹)": -total_pack},
+        {"Line Item": "NET TAKE-HOME PROFIT", "Per Kg (₹)": city_data["Net_Margin_Kg"], "Total Batch (₹)": net_profit},
+    ])
+    st.dataframe(breakdown_table, use_container_width=True, hide_index=True)
 
-# TAB 8: COLD STORAGE (PARAMETERS MOVED HERE DIRECTLY)
-with tabs[7]:
+# ==========================================
+# VIEW 8: COLD STORAGE
+# ==========================================
+elif selected_view == "❄️ Cold Storage":
     st.subheader("❄️ Cold Storage Decision & Parameter Controls")
     st.write("Adjust storage conditions directly below for this batch:")
     
@@ -206,10 +225,12 @@ with tabs[7]:
     st.plotly_chart(fig_store, use_container_width=True)
     st.dataframe(storage_df, use_container_width=True, hide_index=True)
 
-# TAB 9: HISTORICAL DATABASE & FORECASTS
-with tabs[8]:
+# ==========================================
+# VIEW 9: HISTORICAL DATABASE & FORECASTS
+# ==========================================
+elif selected_view == "🗄️ Historical Database & Forecasts":
     st.subheader("🗄️ Historical Database & 7-Day Price Trends")
-    selected_cities = st.multiselect("Filter by City", options=city_list, default=city_list)
+    selected_cities = st.multiselect("Filter by City", options=["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"], default=["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"])
     
     forecast_df = add_forecasting_metrics(st.session_state.db_df)
     filtered_db = forecast_df[forecast_df["City"].isin(selected_cities)].sort_values(by=["Date", "City"], ascending=[False, True])
