@@ -62,3 +62,14 @@ def add_forecasting_metrics(db_df):
     df["Price_vs_MA7_%"] = ((df["Modal_Price_Kg"] - df["MA_7_Days"]) / df["MA_7_Days"]) * 100
     df["Trend_Signal"] = df["Price_vs_MA7_%"].apply(lambda x: "🔥 Bullish Spike" if x > 5 else ("⚠️ Bearish Dip" if x < -5 else "Stable"))
     return df
+import requests
+
+def fetch_live_mandi_prices(commodity="Capsicum"):
+    url = f"https://mandi-api.onrender.com/v1/prices?commodity={commodity}"
+    try:
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        data = response.json().get("data", [])
+        return data
+    except Exception as e:
+        return []
