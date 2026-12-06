@@ -27,13 +27,32 @@ if "db_df" not in st.session_state:
         )
 
 if "today_df" not in st.session_state:
-    st.session_state.today_df = pd.DataFrame([
-        {"City": "Bangalore", "Variety_Grade": "Green_A", "Modal_Price_Kg": 35.0, "Arrivals_Tonnes": 60.0, "Freight_Quote_Kg": 0.50},
-        {"City": "Chennai",   "Variety_Grade": "Green_A", "Modal_Price_Kg": 44.0, "Arrivals_Tonnes": 42.0, "Freight_Quote_Kg": 4.10},
-        {"City": "Hyderabad", "Variety_Grade": "Green_A", "Modal_Price_Kg": 40.0, "Arrivals_Tonnes": 45.0, "Freight_Quote_Kg": 5.20},
-        {"City": "Mumbai",    "Variety_Grade": "Green_A", "Modal_Price_Kg": 54.0, "Arrivals_Tonnes": 75.0, "Freight_Quote_Kg": 8.50},
-        {"City": "Delhi",     "Variety_Grade": "Green_A", "Modal_Price_Kg": 60.0, "Arrivals_Tonnes": 100.0, "Freight_Quote_Kg": 12.20},
-    ])
+    if not st.session_state.db_df.empty:
+        latest_db_date = st.session_state.db_df["Date"].max()
+        latest_slice = st.session_state.db_df[st.session_state.db_df["Date"] == latest_db_date].copy()
+        if len(latest_slice) >= 1:
+            # Build unified table across target cities using latest db values
+            base_cities = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
+            rows = []
+            for c in base_cities:
+                match = latest_slice[latest_slice["City"] == c]
+                if not match.empty:
+                    rows.append(match.iloc[0].to_dict())
+                else:
+                    rows.append({
+                        "City": c, "Variety_Grade": "Green_A", "Modal_Price_Kg": 40.0,
+                        "Arrivals_Tonnes": 50.0, "Freight_Quote_Kg": DEFAULT_FREIGHT.get(c, 5.0)
+                    })
+            st.session_state.today_df = pd.DataFrame(rows)
+    
+    if "today_df" not in st.session_state:
+        st.session_state.today_df = pd.DataFrame([
+            {"City": "Bangalore", "Variety_Grade": "Green_A", "Modal_Price_Kg": 35.0, "Arrivals_Tonnes": 60.0, "Freight_Quote_Kg": 0.50},
+            {"City": "Chennai",   "Variety_Grade": "Green_A", "Modal_Price_Kg": 44.0, "Arrivals_Tonnes": 42.0, "Freight_Quote_Kg": 4.10},
+            {"City": "Hyderabad", "Variety_Grade": "Green_A", "Modal_Price_Kg": 40.0, "Arrivals_Tonnes": 45.0, "Freight_Quote_Kg": 5.20},
+            {"City": "Mumbai",    "Variety_Grade": "Green_A", "Modal_Price_Kg": 54.0, "Arrivals_Tonnes": 75.0, "Freight_Quote_Kg": 8.50},
+            {"City": "Delhi",     "Variety_Grade": "Green_A", "Modal_Price_Kg": 60.0, "Arrivals_Tonnes": 100.0, "Freight_Quote_Kg": 12.20},
+        ])
 
 if "selected_view" not in st.session_state:
     st.session_state.selected_view = "📊 Overall Decision"
@@ -138,7 +157,6 @@ elif selected_view == "✏️ Daily Price Input":
                         if not city_records.empty:
                             price_per_kg = city_records["modal_price"].median() / 100.0
                         else:
-                            # Use latest available record for that city across the whole feed
                             all_city_records = api_df[api_df["market"].isin(matched_markets)]
                             if not all_city_records.empty:
                                 price_per_kg = all_city_records.iloc[0]["modal_price"] / 100.0
@@ -289,28 +307,35 @@ elif selected_view == "❄️ Cold Storage":
 elif selected_view == "🗄️ Historical Database & Forecasts":
     st.subheader("🗄️ Historical Database & 7-Day Price Trends")
 
-    # Top action bar to pull real historical Agmarknet records from the API
     col_sync, col_info = st.columns([2, 4])
     with col_sync:
         if st.button("📥 Pull Real Historical Data (Up to 1 Year)", type="primary", use_container_width=True):
             with st.spinner("Fetching real Agmarknet mandi history from API..."):
                 real_hist_df = fetch_historical_mandi_data(commodity="Capsicum", days=365)
                 if not real_hist_df.empty:
-                    # Merge real API records with any existing saved records (real API takes priority on matching Date+City)
                     combined = pd.concat([st.session_state.db_df, real_hist_df], ignore_index=True)
                     combined = combined.drop_duplicates(subset=["Date", "City"], keep="last")
                     st.session_state.db_df = combined.sort_values(by=["Date", "City"], ascending=[False, True]).reset_index(drop=True)
                     st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
-                    date_min = st.session_state.db_df["Date"].min()
-                    date_max = st.session_state.db_df["Date"].max()
-                    st.success(f"Loaded {len(real_hist_df)} real market records ({date_min} to {date_max})!")
+
+                    # Auto-sync today_df with the newest pulled date so all city tabs match instantly
+                    newest_date = st.session_state.db_df["Date"].max()
+                    newest_rows = st.session_state.db_df[st.session_state.db_df["Date"] == newest_date]
+                    if not newest_rows.empty:
+                        updated_today = st.session_state.today_df.copy()
+                        for _, r in newest_rows.iterrows():
+                            updated_today.loc[updated_today["City"] == r["City"], "Modal_Price_Kg"] = r["Modal_Price_Kg"]
+                            updated_today.loc[updated_today["City"] == r["City"], "Arrivals_Tonnes"] = r["Arrivals_Tonnes"]
+                        st.session_state.today_df = updated_today
+
+                    st.success(f"Loaded {len(real_hist_df)} real market records and synced today's views!")
                     st.rerun()
                 else:
                     st.warning("Could not fetch historical records from the API right now. Please try again.")
     with col_info:
         st.caption(
             "Pulls all available Agmarknet records from `mandi-api.onrender.com` (converted from ₹/quintal to ₹/kg) "
-            "and saves them locally so your charts update automatically."
+            "and updates both your historical database and live city views automatically."
         )
 
     forecast_df = add_forecasting_metrics(st.session_state.db_df)
@@ -318,7 +343,6 @@ elif selected_view == "🗄️ Historical Database & Forecasts":
     if forecast_df.empty:
         st.info("No historical records loaded yet. Click **📥 Pull Real Historical Data** above to populate your database.")
     else:
-        # Overhead Tabs exclusively for this view: Overall + each individual location
         tab_overall, tab_blr, tab_chn, tab_hyd, tab_mum, tab_del = st.tabs([
             "🌐 Overall (All Places)",
             "📍 Bangalore",
@@ -333,7 +357,6 @@ elif selected_view == "🗄️ Historical Database & Forecasts":
             st.markdown("#### Cross-Market Historical Price Comparison")
             overall_sorted = forecast_df.sort_values(by=["Date", "City"], ascending=[False, True])
 
-            # City summary metrics row
             cities_list = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
             metric_cols = st.columns(5)
             for idx, c_name in enumerate(cities_list):
