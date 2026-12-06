@@ -123,14 +123,9 @@ def fetch_live_mandi_prices(commodity="Capsicum", limit=500):
         return []
 
 def fetch_historical_mandi_data(commodity="Capsicum", days=365):
-    """
-    Pulls all available real historical mandi records from mandi-api across supported states,
-    normalizes quintal rates (₹/100kg) to ₹/kg, and maps records to the 5 target cities.
-    """
     states = ["Karnataka", "Maharashtra", "Punjab", "Uttar Pradesh", "Madhya Pradesh"]
     all_records = []
 
-    # 1. Try the dedicated history endpoint per state first
     for state in states:
         hist_url = f"https://mandi-api.onrender.com/v1/prices/history?commodity={commodity}&state={state}&days={days}"
         try:
@@ -142,7 +137,6 @@ def fetch_historical_mandi_data(commodity="Capsicum", days=365):
         except Exception:
             pass
 
-    # 2. Also query /v1/prices with high limit to ensure maximum date coverage
     base_records = fetch_live_mandi_prices(commodity=commodity, limit=2000)
     if base_records:
         all_records.extend(base_records)
@@ -154,10 +148,7 @@ def fetch_historical_mandi_data(commodity="Capsicum", days=365):
     if "arrival_date" not in raw_df.columns or "modal_price" not in raw_df.columns:
         return pd.DataFrame()
 
-    # Map markets to target cities
     raw_df["City"] = raw_df["market"].map(MARKET_TO_CITY)
-
-    # Fallback state-level mapping for unmapped markets inside supported states
     state_fallback = {
         "Karnataka": "Bangalore",
         "Maharashtra": "Mumbai",
@@ -168,11 +159,9 @@ def fetch_historical_mandi_data(commodity="Capsicum", days=365):
     raw_df["City"] = raw_df["City"].fillna(raw_df["state"].map(state_fallback))
     raw_df = raw_df.dropna(subset=["City", "arrival_date", "modal_price"])
 
-    # Convert ₹/quintal to ₹/kg
     raw_df["Modal_Price_Kg"] = pd.to_numeric(raw_df["modal_price"], errors="coerce") / 100.0
-    raw_df = raw_df[raw_df["Modal_Price_Kg"] > 2.0]  # Filter out erroneous ₹1/kg outliers
+    raw_df = raw_df[raw_df["Modal_Price_Kg"] > 2.0]
 
-    # Aggregate daily median modal price per City so each City has 1 clean daily record
     grouped = (
         raw_df.groupby(["arrival_date", "City"], as_index=False)
         .agg(
