@@ -215,7 +215,7 @@ elif selected_view == "✏️ Daily Price Input":
     st.divider()
     if st.button("💾 Save Today's Prices to Historical Database", type="primary"):
         new_records = edited_df.copy()
-        new_records.insert(0, "Date", str(input_date))
+        new_records["Date"] = str(input_date)
         st.session_state.db_df = st.session_state.db_df[st.session_state.db_df["Date"] != str(input_date)]
         st.session_state.db_df = pd.concat([st.session_state.db_df, new_records], ignore_index=True)
         st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
