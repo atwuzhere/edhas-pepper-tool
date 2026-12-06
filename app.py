@@ -31,7 +31,6 @@ if "today_df" not in st.session_state:
         latest_db_date = st.session_state.db_df["Date"].max()
         latest_slice = st.session_state.db_df[st.session_state.db_df["Date"] == latest_db_date].copy()
         if len(latest_slice) >= 1:
-            # Build unified table across target cities using latest db values
             base_cities = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
             rows = []
             for c in base_cities:
@@ -318,7 +317,6 @@ elif selected_view == "🗄️ Historical Database & Forecasts":
                     st.session_state.db_df = combined.sort_values(by=["Date", "City"], ascending=[False, True]).reset_index(drop=True)
                     st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
 
-                    # Auto-sync today_df with the newest pulled date so all city tabs match instantly
                     newest_date = st.session_state.db_df["Date"].max()
                     newest_rows = st.session_state.db_df[st.session_state.db_df["Date"] == newest_date]
                     if not newest_rows.empty:
@@ -352,9 +350,9 @@ elif selected_view == "🗄️ Historical Database & Forecasts":
             "🚚 Delhi"
         ])
 
-        # --- TAB 1: OVERALL ---
+        # --- TAB 1: OVERALL (Trend Chart + Active Day's Ledger) ---
         with tab_overall:
-            st.markdown("#### Cross-Market Historical Price Comparison")
+            st.markdown("#### Cross-Market Historical Price Comparison (Trend)")
             overall_sorted = forecast_df.sort_values(by=["Date", "City"], ascending=[False, True])
 
             cities_list = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
@@ -382,8 +380,16 @@ elif selected_view == "🗄️ Historical Database & Forecasts":
             )
             st.plotly_chart(fig_all, use_container_width=True)
 
-            st.markdown("#### Complete Multi-Location Ledger")
-            st.dataframe(overall_sorted, use_container_width=True, hide_index=True)
+            st.markdown(f"#### Complete Multi-Location Ledger for Active Date ({input_date})")
+            
+            # Filter ledger to show ONLY records matching the active input_date
+            daily_ledger = forecast_df[forecast_df["Date"] == str(input_date)].sort_values(by="City")
+            if daily_ledger.empty:
+                st.info(f"No records found for {input_date}. Showing latest available date instead.")
+                latest_d = forecast_df["Date"].max()
+                daily_ledger = forecast_df[forecast_df["Date"] == latest_d].sort_values(by="City")
+                
+            st.dataframe(daily_ledger, use_container_width=True, hide_index=True)
 
         # --- TABS 2 TO 6: INDIVIDUAL LOCATIONS ---
         location_tabs = [
