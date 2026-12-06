@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+import requests
 
 def calculate_spatial_arbitrage(df, freight_multiplier=1.0):
     results = []
@@ -55,14 +56,10 @@ def add_forecasting_metrics(db_df):
     df = db_df.sort_values(by=["City", "Date"]).copy()
     df["Date"] = pd.to_datetime(df["Date"])
     
-    # Calculate 7-day moving average per city
     df["MA_7_Days"] = df.groupby("City")["Modal_Price_Kg"].transform(lambda x: x.rolling(window=7, min_periods=1).mean())
-    
-    # Volatility / Trend Flag
     df["Price_vs_MA7_%"] = ((df["Modal_Price_Kg"] - df["MA_7_Days"]) / df["MA_7_Days"]) * 100
     df["Trend_Signal"] = df["Price_vs_MA7_%"].apply(lambda x: "🔥 Bullish Spike" if x > 5 else ("⚠️ Bearish Dip" if x < -5 else "Stable"))
     return df
-import requests
 
 def fetch_live_mandi_prices(commodity="Capsicum"):
     url = f"https://mandi-api.onrender.com/v1/prices?commodity={commodity}"
