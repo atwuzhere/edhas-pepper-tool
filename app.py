@@ -4,12 +4,12 @@ import numpy as np
 import plotly.express as px
 import os
 from datetime import date
-import fetch_live_mandi_prices
 
 from analytics import (
     calculate_spatial_arbitrage,
     calculate_cold_storage_curve,
-    add_forecasting_metrics
+    add_forecasting_metrics,
+    fetch_live_mandi_prices
 )
 
 st.set_page_config(page_title="Edhas Farm Pricing & Storage Tool", layout="wide")
@@ -35,7 +35,7 @@ if "today_df" not in st.session_state:
 if "selected_view" not in st.session_state:
     st.session_state.selected_view = "📊 Overall Decision"
 
-# --- SIDEBAR: PACKHOUSE CONTROLS (MOVED TO TOP) ---
+# --- SIDEBAR: PACKHOUSE CONTROLS ---
 st.sidebar.header("🛠️ Packhouse Controls")
 input_date = st.sidebar.date_input("Active Pricing Date", value=date.today())
 batch_kg = st.sidebar.number_input("Harvest Batch Size (kg)", min_value=100, max_value=50000, value=2000, step=100)
@@ -43,7 +43,7 @@ freight_mult = st.sidebar.slider("Freight Rate Multiplier", min_value=0.70, max_
 
 st.sidebar.divider()
 
-# --- SIDEBAR: NAVIGATION BUTTONS (MOVED BELOW CONTROLS) ---
+# --- SIDEBAR: NAVIGATION BUTTONS ---
 st.sidebar.header("📍 Navigation")
 views = [
     "📊 Overall Decision",
@@ -113,8 +113,16 @@ if selected_view == "📊 Overall Decision":
 # ==========================================
 elif selected_view == "✏️ Daily Price Input":
     st.subheader("Enter Today's Mandi Prices & Freight Quotes")
-    col_btn1, col_btn2, _ = st.columns([1.5, 1.5, 4])
-    with col_btn1:
+    
+    col_live, col_b1, col_b2 = st.columns([2, 2, 2])
+    with col_live:
+        if st.button("🌐 Pull Live Market Prices"):
+            live_data = fetch_live_mandi_prices("Capsicum")
+            if live_data:
+                st.success("Successfully fetched live mandi data!")
+            else:
+                st.warning("Could not reach live API endpoint.")
+    with col_b1:
         if st.button("🎲 Load Dummy Scenario (BLR Wins)"):
             st.session_state.today_df = pd.DataFrame([
                 {"City": "Bangalore", "Variety_Grade": "Green_A", "Modal_Price_Kg": 48.0, "Arrivals_Tonnes": 45.0, "Freight_Quote_Kg": 0.50},
@@ -124,7 +132,7 @@ elif selected_view == "✏️ Daily Price Input":
                 {"City": "Delhi",     "Variety_Grade": "Green_A", "Modal_Price_Kg": 51.0, "Arrivals_Tonnes": 115.0, "Freight_Quote_Kg": 12.50},
             ])
             st.rerun()
-    with col_btn2:
+    with col_b2:
         if st.button("🎲 Load Dummy Scenario (Delhi Wins)"):
             st.session_state.today_df = pd.DataFrame([
                 {"City": "Bangalore", "Variety_Grade": "Green_A", "Modal_Price_Kg": 31.0, "Arrivals_Tonnes": 70.0, "Freight_Quote_Kg": 0.50},
@@ -157,14 +165,6 @@ elif selected_view == "✏️ Daily Price Input":
         st.session_state.db_df = pd.concat([st.session_state.db_df, new_records], ignore_index=True)
         st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
         st.success(f"Saved {input_date} prices to database!")
-        
-if st.button("🌐 Pull Live Market Prices"):
-        live_data = fetch_live_mandi_prices("Capsicum")
-        if live_data:
-            # Map or convert live records into your active_df format
-            st.success("Successfully fetched live mandi data!")
-        else:
-            st.warning("Could not reach live API endpoint. Using current scenario.")
 
 # ==========================================
 # VIEWS 3 TO 7: INDIVIDUAL CITIES
