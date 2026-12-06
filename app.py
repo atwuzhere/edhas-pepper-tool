@@ -31,28 +31,37 @@ if "today_df" not in st.session_state:
         {"City": "Delhi",     "Variety_Grade": "Green_A", "Modal_Price_Kg": 60.0, "Arrivals_Tonnes": 100.0, "Freight_Quote_Kg": 12.20},
     ])
 
-# --- SIDEBAR: NAVIGATION & CONTROLS ---
+if "selected_view" not in st.session_state:
+    st.session_state.selected_view = "📊 Overall Decision"
+
+# --- SIDEBAR: NAVIGATION BUTTONS ---
 st.sidebar.header("📍 Navigation")
-selected_view = st.sidebar.radio(
-    "Select View",
-    [
-        "📊 Overall Decision",
-        "✏️ Daily Price Input",
-        "📍 Bangalore (Local)",
-        "🚚 Chennai",
-        "🚚 Hyderabad",
-        "🚚 Mumbai",
-        "🚚 Delhi",
-        "❄️ Cold Storage",
-        "🗄️ Historical Database & Forecasts"
-    ]
-)
+views = [
+    "📊 Overall Decision",
+    "✏️ Daily Price Input",
+    "📍 Bangalore (Local)",
+    "🚚 Chennai",
+    "🚚 Hyderabad",
+    "🚚 Mumbai",
+    "🚚 Delhi",
+    "❄️ Cold Storage",
+    "🗄️ Historical Database & Forecasts"
+]
+
+for view in views:
+    is_active = st.session_state.selected_view == view
+    btn_type = "primary" if is_active else "secondary"
+    if st.sidebar.button(view, use_container_width=True, type=btn_type):
+        st.session_state.selected_view = view
+        st.rerun()
 
 st.sidebar.divider()
 st.sidebar.header("🛠️ Packhouse Controls")
 input_date = st.sidebar.date_input("Active Pricing Date", value=date.today())
 batch_kg = st.sidebar.number_input("Harvest Batch Size (kg)", min_value=100, max_value=50000, value=2000, step=100)
 freight_mult = st.sidebar.slider("Freight Rate Multiplier", min_value=0.70, max_value=1.50, value=1.00, step=0.05)
+
+selected_view = st.session_state.selected_view
 
 # --- CALCULATE LIVE RESULTS ---
 active_df = st.session_state.today_df.copy()
