@@ -157,6 +157,14 @@ elif selected_view == "✏️ Daily Price Input":
         st.session_state.db_df = pd.concat([st.session_state.db_df, new_records], ignore_index=True)
         st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
         st.success(f"Saved {input_date} prices to database!")
+        
+if st.button("🌐 Pull Live Market Prices"):
+        live_data = fetch_live_mandi_prices("Capsicum")
+        if live_data:
+            # Map or convert live records into your active_df format
+            st.success("Successfully fetched live mandi data!")
+        else:
+            st.warning("Could not reach live API endpoint. Using current scenario.")
 
 # ==========================================
 # VIEWS 3 TO 7: INDIVIDUAL CITIES
