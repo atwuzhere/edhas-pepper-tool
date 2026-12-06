@@ -9,7 +9,10 @@ from analytics import (
     calculate_spatial_arbitrage,
     calculate_cold_storage_curve,
     add_forecasting_metrics,
-    fetch_live_mandi_prices
+    fetch_live_mandi_prices,
+    fetch_historical_mandi_data,
+    MARKET_TO_CITY,
+    DEFAULT_FREIGHT
 )
 
 st.set_page_config(page_title="Edhas Farm Pricing & Storage Tool", layout="wide")
@@ -106,52 +109,50 @@ if selected_view == "📊 Overall Decision":
     )
     fig.update_traces(textposition="outside")
     st.plotly_chart(fig, use_container_width=True)
-    st.dataframe(arb_df[["City", "Modal_Price_Kg", "Effective_Freight", "Gross_Deductions", "Net_Margin_Kg", "Total_Batch_Profit", "Spread_vs_Bangalore"]], use_container_width=True, hide_index=True)
+    st.dataframe(
+        arb_df[["City", "Modal_Price_Kg", "Effective_Freight", "Gross_Deductions", "Net_Margin_Kg", "Total_Batch_Profit", "Spread_vs_Bangalore"]],
+        use_container_width=True, hide_index=True
+    )
 
 # ==========================================
 # VIEW 2: DAILY PRICE INPUT
 # ==========================================
 elif selected_view == "✏️ Daily Price Input":
     st.subheader("Enter Today's Mandi Prices & Freight Quotes")
-    
+
     col_live, col_b1, col_b2 = st.columns([2, 2, 2])
     with col_live:
         if st.button("🌐 Pull Live Market Prices"):
-            raw_data = fetch_live_mandi_prices("Capsicum")
+            raw_data = fetch_live_mandi_prices("Capsicum", limit=500)
             if raw_data:
                 api_df = pd.DataFrame(raw_data)
                 latest_date = api_df["arrival_date"].max()
                 filtered_api = api_df[api_df["arrival_date"] == latest_date]
-                
+
                 if not filtered_api.empty:
-                    market_mapping = {
-                        "Binny Mill (FF&V) Bengaluru APMC": "Bangalore",
-                        "Ramanagara APMC": "Bangalore",
-                        "Patiala APMC": "Delhi",
-                        "Kurali APMC": "Delhi",
-                        "Indore(F&V) APMC": "Mumbai",
-                        "Gadarwada (F&V) APMC": "Hyderabad",
-                        "Shivpuri(F&V) APMC": "Chennai"
-                    }
-                    
                     parsed_rows = []
                     for city in ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]:
-                        matched_markets = [k for k, v in market_mapping.items() if v == city]
+                        matched_markets = [k for k, v in MARKET_TO_CITY.items() if v == city]
                         city_records = filtered_api[filtered_api["market"].isin(matched_markets)]
-                        
+
                         if not city_records.empty:
-                            price_per_kg = city_records.iloc[0]["modal_price"] / 100.0
+                            price_per_kg = city_records["modal_price"].median() / 100.0
                         else:
-                            price_per_kg = 40.0
-                            
+                            # Use latest available record for that city across the whole feed
+                            all_city_records = api_df[api_df["market"].isin(matched_markets)]
+                            if not all_city_records.empty:
+                                price_per_kg = all_city_records.iloc[0]["modal_price"] / 100.0
+                            else:
+                                price_per_kg = 40.0
+
                         parsed_rows.append({
                             "City": city,
                             "Variety_Grade": "Green_A",
                             "Modal_Price_Kg": round(price_per_kg, 2),
                             "Arrivals_Tonnes": 50.0,
-                            "Freight_Quote_Kg": 5.0
+                            "Freight_Quote_Kg": DEFAULT_FREIGHT.get(city, 5.0)
                         })
-                    
+
                     st.session_state.today_df = pd.DataFrame(parsed_rows)
                     st.success(f"Successfully loaded live prices for date: {latest_date}!")
                     st.rerun()
@@ -245,7 +246,7 @@ elif selected_view in ["📍 Bangalore (Local)", "🚚 Chennai", "🚚 Hyderabad
 elif selected_view == "❄️ Cold Storage":
     st.subheader("❄️ Cold Storage Decision & Parameter Controls")
     st.write("Adjust storage conditions directly below for this batch:")
-    
+
     col_cs1, col_cs2, col_cs3, col_cs4, col_cs5 = st.columns(5)
     with col_cs1:
         hold_days = st.slider("Target Days", 1, 14, 4)
@@ -287,18 +288,111 @@ elif selected_view == "❄️ Cold Storage":
 # ==========================================
 elif selected_view == "🗄️ Historical Database & Forecasts":
     st.subheader("🗄️ Historical Database & 7-Day Price Trends")
-    selected_cities = st.multiselect("Filter by City", options=["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"], default=["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"])
-    
-    forecast_df = add_forecasting_metrics(st.session_state.db_df)
-    filtered_db = forecast_df[forecast_df["City"].isin(selected_cities)].sort_values(by=["Date", "City"], ascending=[False, True])
-    
-    if not filtered_db.empty and "MA_7_Days" in filtered_db.columns:
-        fig_hist = px.line(
-            filtered_db.sort_values("Date"),
-            x="Date", y=["Modal_Price_Kg", "MA_7_Days"],
-            color="City",
-            title="Mandi Price vs. 7-Day Moving Average Trend"
-        )
-        st.plotly_chart(fig_hist, use_container_width=True)
 
-    st.dataframe(filtered_db, use_container_width=True, hide_index=True)
+    # Top action bar to pull real historical Agmarknet records from the API
+    col_sync, col_info = st.columns([2, 4])
+    with col_sync:
+        if st.button("📥 Pull Real Historical Data (Up to 1 Year)", type="primary", use_container_width=True):
+            with st.spinner("Fetching real Agmarknet mandi history from API..."):
+                real_hist_df = fetch_historical_mandi_data(commodity="Capsicum", days=365)
+                if not real_hist_df.empty:
+                    # Merge real API records with any existing saved records (real API takes priority on matching Date+City)
+                    combined = pd.concat([st.session_state.db_df, real_hist_df], ignore_index=True)
+                    combined = combined.drop_duplicates(subset=["Date", "City"], keep="last")
+                    st.session_state.db_df = combined.sort_values(by=["Date", "City"], ascending=[False, True]).reset_index(drop=True)
+                    st.session_state.db_df.to_csv("synthetic_bell_pepper_data.csv", index=False)
+                    date_min = st.session_state.db_df["Date"].min()
+                    date_max = st.session_state.db_df["Date"].max()
+                    st.success(f"Loaded {len(real_hist_df)} real market records ({date_min} to {date_max})!")
+                    st.rerun()
+                else:
+                    st.warning("Could not fetch historical records from the API right now. Please try again.")
+    with col_info:
+        st.caption(
+            "Pulls all available Agmarknet records from `mandi-api.onrender.com` (converted from ₹/quintal to ₹/kg) "
+            "and saves them locally so your charts update automatically."
+        )
+
+    forecast_df = add_forecasting_metrics(st.session_state.db_df)
+
+    if forecast_df.empty:
+        st.info("No historical records loaded yet. Click **📥 Pull Real Historical Data** above to populate your database.")
+    else:
+        # Overhead Tabs exclusively for this view: Overall + each individual location
+        tab_overall, tab_blr, tab_chn, tab_hyd, tab_mum, tab_del = st.tabs([
+            "🌐 Overall (All Places)",
+            "📍 Bangalore",
+            "🚚 Chennai",
+            "🚚 Hyderabad",
+            "🚚 Mumbai",
+            "🚚 Delhi"
+        ])
+
+        # --- TAB 1: OVERALL ---
+        with tab_overall:
+            st.markdown("#### Cross-Market Historical Price Comparison")
+            overall_sorted = forecast_df.sort_values(by=["Date", "City"], ascending=[False, True])
+
+            # City summary metrics row
+            cities_list = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
+            metric_cols = st.columns(5)
+            for idx, c_name in enumerate(cities_list):
+                c_sub = overall_sorted[overall_sorted["City"] == c_name]
+                if not c_sub.empty:
+                    latest_p = c_sub.iloc[0]["Modal_Price_Kg"]
+                    avg_p = c_sub["Modal_Price_Kg"].mean()
+                    metric_cols[idx].metric(
+                        label=c_name,
+                        value=f"₹{latest_p:.2f}/kg",
+                        delta=f"Avg: ₹{avg_p:.2f}/kg"
+                    )
+                else:
+                    metric_cols[idx].metric(label=c_name, value="No data")
+
+            fig_all = px.line(
+                overall_sorted.sort_values("Date"),
+                x="Date",
+                y="Modal_Price_Kg",
+                color="City",
+                markers=True,
+                title="All Markets — Modal Price (₹/kg) Over Time"
+            )
+            st.plotly_chart(fig_all, use_container_width=True)
+
+            st.markdown("#### Complete Multi-Location Ledger")
+            st.dataframe(overall_sorted, use_container_width=True, hide_index=True)
+
+        # --- TABS 2 TO 6: INDIVIDUAL LOCATIONS ---
+        location_tabs = [
+            (tab_blr, "Bangalore"),
+            (tab_chn, "Chennai"),
+            (tab_hyd, "Hyderabad"),
+            (tab_mum, "Mumbai"),
+            (tab_del, "Delhi"),
+        ]
+
+        for tab_obj, city_name in location_tabs:
+            with tab_obj:
+                city_hist = forecast_df[forecast_df["City"] == city_name].sort_values(by="Date", ascending=False)
+
+                if city_hist.empty:
+                    st.warning(f"No historical records available for **{city_name}** yet.")
+                else:
+                    latest_row = city_hist.iloc[0]
+                    k1, k2, k3, k4 = st.columns(4)
+                    k1.metric("Latest Modal Price", f"₹{latest_row['Modal_Price_Kg']:.2f}/kg", f"Date: {latest_row['Date']}")
+                    k2.metric("7-Day Moving Avg", f"₹{latest_row['MA_7_Days']:.2f}/kg", latest_row["Trend_Signal"])
+                    k3.metric("Period High", f"₹{city_hist['Modal_Price_Kg'].max():.2f}/kg")
+                    k4.metric("Period Low", f"₹{city_hist['Modal_Price_Kg'].min():.2f}/kg")
+
+                    fig_city = px.line(
+                        city_hist.sort_values("Date"),
+                        x="Date",
+                        y=["Modal_Price_Kg", "MA_7_Days"],
+                        markers=True,
+                        title=f"{city_name} — Modal Price vs. 7-Day Moving Average (₹/kg)"
+                    )
+                    st.plotly_chart(fig_city, use_container_width=True)
+
+                    st.markdown(f"#### {city_name} Historical Records ({len(city_hist)} days)")
+                    st.dataframe(city_hist, use_container_width=True, hide_index=True)
