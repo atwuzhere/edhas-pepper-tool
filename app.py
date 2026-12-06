@@ -4,6 +4,7 @@ import numpy as np
 import plotly.express as px
 import os
 from datetime import date
+import fetch_live_mandi_prices
 
 from analytics import (
     calculate_spatial_arbitrage,
