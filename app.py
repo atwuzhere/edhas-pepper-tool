@@ -34,7 +34,15 @@ if "today_df" not in st.session_state:
 if "selected_view" not in st.session_state:
     st.session_state.selected_view = "📊 Overall Decision"
 
-# --- SIDEBAR: NAVIGATION BUTTONS ---
+# --- SIDEBAR: PACKHOUSE CONTROLS (MOVED TO TOP) ---
+st.sidebar.header("🛠️ Packhouse Controls")
+input_date = st.sidebar.date_input("Active Pricing Date", value=date.today())
+batch_kg = st.sidebar.number_input("Harvest Batch Size (kg)", min_value=100, max_value=50000, value=2000, step=100)
+freight_mult = st.sidebar.slider("Freight Rate Multiplier", min_value=0.70, max_value=1.50, value=1.00, step=0.05)
+
+st.sidebar.divider()
+
+# --- SIDEBAR: NAVIGATION BUTTONS (MOVED BELOW CONTROLS) ---
 st.sidebar.header("📍 Navigation")
 views = [
     "📊 Overall Decision",
@@ -54,12 +62,6 @@ for view in views:
     if st.sidebar.button(view, use_container_width=True, type=btn_type):
         st.session_state.selected_view = view
         st.rerun()
-
-st.sidebar.divider()
-st.sidebar.header("🛠️ Packhouse Controls")
-input_date = st.sidebar.date_input("Active Pricing Date", value=date.today())
-batch_kg = st.sidebar.number_input("Harvest Batch Size (kg)", min_value=100, max_value=50000, value=2000, step=100)
-freight_mult = st.sidebar.slider("Freight Rate Multiplier", min_value=0.70, max_value=1.50, value=1.00, step=0.05)
 
 selected_view = st.session_state.selected_view
 
