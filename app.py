@@ -11,8 +11,7 @@ from analytics import (
     add_forecasting_metrics,
     fetch_live_mandi_prices,
     fetch_historical_mandi_data,
-    MARKET_TO_CITY,
-    DEFAULT_FREIGHT
+    resolve_latest_city_prices,
 )
 
 st.set_page_config(page_title="Edhas Farm Pricing & Storage Tool", layout="wide")
