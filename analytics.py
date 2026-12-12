@@ -1,8 +1,11 @@
-import pandas as pd
+from datetime import date
 import numpy as np
+import pandas as pd
 import requests
 
-# Strict market-to-city mapping (avoids cross-state price distortion)
+TARGET_CITIES = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
+
+# Strict market-to-city mapping (avoids cross-state proxy contamination)
 MARKET_TO_CITY = {
     # Bangalore (Karnataka)
     "Binny Mill (FF&V) Bengaluru APMC": "Bangalore",
@@ -35,6 +38,15 @@ MARKET_TO_CITY = {
     "Davangere APMC": "Chennai",
 }
 
+STATE_TO_CITY = {
+    "Karnataka": "Bangalore",
+    "Maharashtra": "Mumbai",
+    "Punjab": "Delhi",
+    "Uttar Pradesh": "Delhi",
+    "Telangana": "Hyderabad",
+    "Tamil Nadu": "Chennai",
+}
+
 DEFAULT_FREIGHT = {
     "Bangalore": 0.50,
     "Chennai": 4.10,
@@ -43,174 +55,205 @@ DEFAULT_FREIGHT = {
     "Delhi": 12.20,
 }
 
-def calculate_spatial_arbitrage(df, freight_multiplier=1.0):
+
+def _extract_variety_grade(df: pd.DataFrame) -> pd.Series:
+    """Return real variety/grade if present in API response, else None."""
+    parts = []
+    for col in ("variety", "grade", "Variety_Grade"):
+        if col in df.columns:
+            cleaned = (
+                df[col]
+                .astype(str)
+                .str.strip()
+                .replace({"": np.nan, "nan": np.nan, "None": np.nan, "null": np.nan})
+            )
+            parts.append(cleaned)
+
+    if not parts:
+        return pd.Series([None] * len(df), index=df.index, dtype="object")
+
+    combined = parts[0]
+    for extra in parts[1:]:
+        combined = np.where(
+            combined.notna() & extra.notna() & (combined != extra),
+            combined.astype(str) + " / " + extra.astype(str),
+            combined.fillna(extra),
+        )
+        combined = pd.Series(combined, index=df.index, dtype="object")
+
+    return combined.where(combined.notna(), None)
+
+
+def _fetch_raw_records(commodity: str = "Capsicum", days: int = 365) -> list[dict]:
+    records: list[dict] = []
+
+    for state in STATE_TO_CITY:
+        hist_url = (
+            f"https://mandi-api.onrender.com/v1/prices/history"
+            f"?commodity={commodity}&state={state}&days={days}"
+        )
+        try:
+            resp = requests.get(hist_url, timeout=20)
+            if resp.status_code == 200:
+                payload = resp.json().get("data", [])
+                if isinstance(payload, list):
+                    records.extend(payload)
+        except Exception:
+            pass
+
+    live_url = f"https://mandi-api.onrender.com/v1/prices?commodity={commodity}&limit=2000"
+    try:
+        resp = requests.get(live_url, timeout=20)
+        if resp.status_code == 200:
+            payload = resp.json().get("data", [])
+            if isinstance(payload, list):
+                records.extend(payload)
+    except Exception:
+        pass
+
+    return records
+
+
+def load_auto_mandi_data(commodity: str = "Capsicum", days: int = 365, run_day: str | None = None) -> pd.DataFrame:
+    """
+    Pulls real API data automatically (keyed by run_day so a new day triggers a fresh pull).
+    Never invents prices or fabricates missing rows.
+    """
+    _ = run_day or date.today().isoformat()
+    raw_records = _fetch_raw_records(commodity=commodity, days=days)
+    cols = [
+        "Date",
+        "City",
+        "Market",
+        "Variety_Grade",
+        "Modal_Price_Kg",
+        "Arrivals_Tonnes",
+        "Freight_Quote_Kg",
+    ]
+    if not raw_records:
+        return pd.DataFrame(columns=cols)
+
+    df = pd.DataFrame(raw_records)
+    if "arrival_date" not in df.columns or "modal_price" not in df.columns:
+        return pd.DataFrame(columns=cols)
+
+    market_col = df["market"] if "market" in df.columns else pd.Series([None] * len(df), index=df.index)
+    state_col = df["state"] if "state" in df.columns else pd.Series([None] * len(df), index=df.index)
+
+    df["City"] = market_col.map(MARKET_TO_CITY).fillna(state_col.map(STATE_TO_CITY))
+    df["Date"] = pd.to_datetime(df["arrival_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    df["Modal_Price_Kg"] = pd.to_numeric(df["modal_price"], errors="coerce") / 100.0
+
+    if "arrivals" in df.columns:
+        arrivals_kg = pd.to_numeric(df["arrivals"], errors="coerce")
+        df["Arrivals_Tonnes"] = (arrivals_kg / 1000.0).round(2)
+    else:
+        df["Arrivals_Tonnes"] = np.nan
+
+    df["Market"] = market_col.where(market_col.notna(), None)
+    df["Variety_Grade"] = _extract_variety_grade(df)
+    df["Freight_Quote_Kg"] = df["City"].map(DEFAULT_FREIGHT)
+
+    df = df.dropna(subset=["City", "Date", "Modal_Price_Kg"])
+    df = df[df["Modal_Price_Kg"] > 0].copy()
+    df["Modal_Price_Kg"] = df["Modal_Price_Kg"].round(2)
+
+    # Deduplicate exact real records while preserving all distinct varieties/grades
+    dedup_cols = ["Date", "City", "Market", "Variety_Grade", "Modal_Price_Kg"]
+    df = df.drop_duplicates(subset=dedup_cols, keep="last").sort_values(["Date", "City", "Variety_Grade"])
+    return df[cols].reset_index(drop=True)
+
+
+def resolve_latest_city_prices(df: pd.DataFrame, target_date: str):
+    """
+    For each target city up to target_date, returns all real rows from the latest available
+    date for that city (no fabricated rows, no fallback prices). Also returns alerts for any
+    city missing target_date or missing data altogether.
+    """
+    target_str = str(target_date)
+    if df is None or df.empty:
+        return pd.DataFrame(), [{"city": c, "latest_date": None} for c in TARGET_CITIES]
+
+    eligible = df[df["Date"].astype(str) <= target_str].copy()
+    rows = []
+    alerts = []
+
+    for city in TARGET_CITIES:
+        city_df = eligible[eligible["City"] == city]
+        if city_df.empty:
+            alerts.append({"city": city, "latest_date": None})
+            continue
+
+        latest_date = str(city_df["Date"].max())
+        latest_rows = city_df[city_df["Date"].astype(str) == latest_date].copy()
+        is_current = latest_date == target_str
+
+        latest_rows["Source_Date"] = latest_date
+        latest_rows["Is_Current_Date"] = is_current
+        latest_rows["Price_Status"] = "Live" if is_current else f"Latest from {latest_date}"
+        rows.append(latest_rows)
+
+        if not is_current:
+            alerts.append({"city": city, "latest_date": latest_date})
+
+    resolved = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+    return resolved, alerts
+
+
+def calculate_spatial_arbitrage(df: pd.DataFrame, freight_multiplier: float = 1.0) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+
     results = []
     for _, row in df.iterrows():
-        city = row["City"]
-        price = row["Modal_Price_Kg"]
-        freight = row["Freight_Quote_Kg"] * freight_multiplier
+        price = float(row["Modal_Price_Kg"])
+        base_freight = float(row["Freight_Quote_Kg"])
+        effective_freight = base_freight * float(freight_multiplier)
 
         cess_comm = price * 0.05
         transit_shrink = price * 0.02
         packaging = 2.50
-
         gross_deductions = cess_comm + transit_shrink
-        effective_freight = freight
-
         net_margin = price - effective_freight - gross_deductions - packaging
+
         results.append({
-            "City": city,
-            "Variety_Grade": row["Variety_Grade"],
-            "Modal_Price_Kg": price,
-            "Arrivals_Tonnes": row["Arrivals_Tonnes"],
-            "Effective_Freight": effective_freight,
-            "Gross_Deductions": gross_deductions,
+            "Date": row.get("Date"),
+            "Source_Date": row.get("Source_Date", row.get("Date")),
+            "Price_Status": row.get("Price_Status", "Live"),
+            "City": row["City"],
+            "Variety_Grade": row.get("Variety_Grade"),
+            "Modal_Price_Kg": round(price, 2),
+            "Arrivals_Tonnes": row.get("Arrivals_Tonnes"),
+            "Effective_Freight": round(effective_freight, 2),
+            "Gross_Deductions": round(gross_deductions, 2),
             "Packaging_Cost_Kg": packaging,
-            "Net_Margin_Kg": net_margin
+            "Net_Margin_Kg": round(net_margin, 2),
         })
+
     res_df = pd.DataFrame(results)
-    blr_margin = res_df.loc[res_df["City"] == "Bangalore", "Net_Margin_Kg"].values
-    blr_net = blr_margin[0] if len(blr_margin) > 0 else 0
-    res_df["Spread_vs_Bangalore"] = res_df["Net_Margin_Kg"] - blr_net
+    blr_rows = res_df[res_df["City"] == "Bangalore"]
+    blr_net = float(blr_rows["Net_Margin_Kg"].mean()) if not blr_rows.empty else 0.0
+    res_df["Spread_vs_Bangalore"] = (res_df["Net_Margin_Kg"] - blr_net).round(2)
     return res_df
 
-def calculate_cold_storage_curve(current_price, max_days=14, rent_per_day=0.45, energy_per_day=0.15, handling_fee=1.20, daily_shrink_pct=1.1):
-    data = []
-    for day in range(1, max_days + 1):
-        remaining_weight = 100.0 - (day * daily_shrink_pct)
-        cum_rent = day * rent_per_day
-        cum_energy = day * energy_per_day
-        cum_storage_cost = cum_rent + cum_energy + handling_fee
-        remaining_ratio = max(remaining_weight / 100.0, 0.1)
-        required_price = (current_price + cum_storage_cost) / remaining_ratio
-        data.append({
-            "Hold_Days": day,
-            "Remaining_Weight_Pct": max(remaining_weight, 0.0),
-            "Cumulative_Storage_Cost_Kg": cum_storage_cost,
-            "Required_Market_Price_Kg": required_price
-        })
-    return pd.DataFrame(data)
 
-def add_forecasting_metrics(db_df):
-    if db_df.empty or "Date" not in db_df.columns:
-        return db_df
+def add_forecasting_metrics(db_df: pd.DataFrame) -> pd.DataFrame:
+    if db_df is None or db_df.empty or "Date" not in db_df.columns:
+        return pd.DataFrame() if db_df is None else db_df
+
     df = db_df.copy()
-    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
-    df = df.dropna(subset=["Date"]).sort_values(by=["City", "Date"])
+    df["Date_dt"] = pd.to_datetime(df["Date"], errors="coerce")
+    df = df.dropna(subset=["Date_dt"]).sort_values(["City", "Date_dt"])
 
-    df["MA_7_Days"] = df.groupby("City")["Modal_Price_Kg"].transform(
-        lambda x: x.rolling(window=7, min_periods=1).mean()
+    df["MA_7_Days"] = (
+        df.groupby("City")["Modal_Price_Kg"]
+        .transform(lambda s: s.rolling(window=7, min_periods=1).mean())
+        .round(2)
     )
-    df["Price_vs_MA7_%"] = ((df["Modal_Price_Kg"] - df["MA_7_Days"]) / df["MA_7_Days"]) * 100
+    df["Price_vs_MA7_%"] = (
+        ((df["Modal_Price_Kg"] - df["MA_7_Days"]) / df["MA_7_Days"]) * 100
+    ).round(2)
     df["Trend_Signal"] = df["Price_vs_MA7_%"].apply(
         lambda x: "🔥 Bullish Spike" if x > 5 else ("⚠️ Bearish Dip" if x < -5 else "Stable")
     )
-    df["Date"] = df["Date"].dt.strftime("%Y-%m-%d")
-    return df
-
-def fetch_live_mandi_prices(commodity="Capsicum", limit=500):
-    url = f"https://mandi-api.onrender.com/v1/prices?commodity={commodity}&limit={limit}"
-    try:
-        response = requests.get(url, timeout=15)
-        response.raise_for_status()
-        return response.json().get("data", [])
-    except Exception:
-        return []
-
-def fetch_historical_mandi_data(commodity="Capsicum", days=365):
-    states = ["Karnataka", "Maharashtra", "Punjab", "Uttar Pradesh", "Telangana", "Tamil Nadu"]
-    all_records = []
-
-    for state in states:
-        hist_url = f"https://mandi-api.onrender.com/v1/prices/history?commodity={commodity}&state={state}&days={days}"
-        try:
-            resp = requests.get(hist_url, timeout=15)
-            if resp.status_code == 200:
-                payload = resp.json().get("data", [])
-                if payload:
-                    all_records.extend(payload)
-        except Exception:
-            pass
-
-    base_records = fetch_live_mandi_prices(commodity=commodity, limit=2000)
-    if base_records:
-        all_records.extend(base_records)
-
-    if not all_records:
-        return pd.DataFrame()
-
-    raw_df = pd.DataFrame(all_records)
-    if "arrival_date" not in raw_df.columns or "modal_price" not in raw_df.columns:
-        return pd.DataFrame()
-
-    raw_df["City"] = raw_df["market"].map(MARKET_TO_CITY)
-    state_fallback = {
-        "Karnataka": "Bangalore",
-        "Maharashtra": "Mumbai",
-        "Punjab": "Delhi",
-        "Uttar Pradesh": "Delhi",
-        "Telangana": "Hyderabad",
-        "Tamil Nadu": "Chennai",
-    }
-    raw_df["City"] = raw_df["City"].fillna(raw_df["state"].map(state_fallback))
-    raw_df = raw_df.dropna(subset=["City", "arrival_date", "modal_price"])
-
-    raw_df["Modal_Price_Kg"] = pd.to_numeric(raw_df["modal_price"], errors="coerce") / 100.0
-    raw_df = raw_df[raw_df["Modal_Price_Kg"] > 2.0]
-
-    grouped = (
-        raw_df.groupby(["arrival_date", "City"], as_index=False)
-        .agg(
-            Modal_Price_Kg=("Modal_Price_Kg", "median"),
-            Market_Count=("market", "nunique"),
-        )
-        .rename(columns={"arrival_date": "Date"})
-    )
-
-    # Reindex across all dates and target cities, then forward-fill per city
-    cities = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
-    all_dates = sorted(grouped["Date"].unique())
-    full_idx = pd.MultiIndex.from_product([all_dates, cities], names=["Date", "City"])
-    grouped = grouped.set_index(["Date", "City"]).reindex(full_idx).reset_index()
-    grouped = grouped.sort_values(["City", "Date"])
-    grouped["Modal_Price_Kg"] = grouped.groupby("City")["Modal_Price_Kg"].ffill()
-    grouped["Market_Count"] = grouped.groupby("City")["Market_Count"].ffill().fillna(1)
-    grouped = grouped.dropna(subset=["Modal_Price_Kg"])
-
-    grouped["Variety_Grade"] = "Green_A"
-    grouped["Arrivals_Tonnes"] = (grouped["Market_Count"] * 12.5).round(1)
-    grouped["Freight_Quote_Kg"] = grouped["City"].map(DEFAULT_FREIGHT).fillna(5.0)
-    grouped["Modal_Price_Kg"] = grouped["Modal_Price_Kg"].round(2)
-
-    return grouped[["Date", "City", "Variety_Grade", "Modal_Price_Kg", "Arrivals_Tonnes", "Freight_Quote_Kg"]]
-def resolve_latest_city_prices(df, target_date):
-    target_str = str(target_date)
-    cities = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
-    if df is None or df.empty:
-        return pd.DataFrame(), [{"city": c, "latest_date": None} for c in cities]
-
-    work = df.copy()
-    work["Date_str"] = work["Date"].astype(str)
-    work = work[work["Date_str"] <= target_str].sort_values("Date_str")
-
-    rows = []
-    stale_alerts = []
-
-    for city in cities:
-        city_rows = work[work["City"] == city]
-        if city_rows.empty:
-            stale_alerts.append({"city": city, "latest_date": None})
-            continue
-
-        latest = city_rows.iloc[-1].to_dict()
-        source_date = latest["Date_str"]
-        is_current = source_date == target_str
-        latest["Source_Date"] = source_date
-        latest["Is_Current_Date"] = is_current
-        latest["Price_Status"] = "Live" if is_current else f"From {source_date}"
-        rows.append(latest)
-
-        if not is_current:
-            stale_alerts.append({"city": city, "latest_date": source_date})
-
-    return pd.DataFrame(rows), stale_alerts
+    return df.drop(columns=["Date_dt"]).reset_index(drop=True)
