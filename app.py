@@ -425,3 +425,11 @@ elif selected_view == "🗄️ Historical Database & Forecasts":
 
                     st.markdown(f"#### {city_name} Historical Records ({len(city_hist)} days)")
                     st.dataframe(city_hist, use_container_width=True, hide_index=True)
+                    
+if st.button("🗑️ Wipe Old CSV & Reset DB"):
+    if os.path.exists("synthetic_bell_pepper_data.csv"):
+        os.remove("synthetic_bell_pepper_data.csv")
+    st.session_state.db_df = pd.DataFrame(
+        columns=["Date", "City", "Variety_Grade", "Modal_Price_Kg", "Arrivals_Tonnes", "Freight_Quote_Kg"]
+    )
+    st.rerun()
