@@ -5,6 +5,21 @@ import requests
 
 TARGET_CITIES = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
 
+VARIETY_GRADE_OPTIONS = [
+    "Green A",
+    "Green B",
+    "Green C",
+    "Yellow A",
+    "Yellow B",
+    "Yellow C",
+    "Orange A",
+    "Orange B",
+    "Orange C",
+    "Red A",
+    "Red B",
+    "Red C",
+]
+
 # Strict market-to-city mapping (avoids cross-state proxy contamination)
 MARKET_TO_CITY = {
     # Bangalore (Karnataka)
@@ -55,46 +70,130 @@ DEFAULT_FREIGHT = {
     "Delhi": 12.20,
 }
 
-VARIETY_GRADE_MAP = {
-    "capsicum / grade a": "Green A",
-    "grade a": "Green A",
-    "green_a": "Green A",
+# Maps raw backend variety/grade strings (including known equivalents) to exact frontend names
+VARIETY_ALIAS_MAP = {
+    # Green A
     "green a": "Green A",
-    "capsicum / grade b": "Green B",
-    "grade b": "Green B",
-    "green_b": "Green B",
+    "green_a": "Green A",
+    "green-a": "Green A",
+    "greena": "Green A",
+    "capsicum / grade a": "Green A",
+    "capsicum/grade a": "Green A",
+    "grade a": "Green A",
+    "a": "Green A",
+    "green grade a": "Green A",
+    # Green B
     "green b": "Green B",
+    "green_b": "Green B",
+    "green-b": "Green B",
+    "greenb": "Green B",
+    "capsicum / grade b": "Green B",
+    "capsicum/grade b": "Green B",
+    "grade b": "Green B",
+    "b": "Green B",
+    "green grade b": "Green B",
+    # Green C
+    "green c": "Green C",
+    "green_c": "Green C",
+    "green-c": "Green C",
+    "greenc": "Green C",
+    "capsicum / grade c": "Green C",
+    "capsicum/grade c": "Green C",
+    "grade c": "Green C",
+    "c": "Green C",
+    "green grade c": "Green C",
+    # Yellow A
     "yellow a": "Yellow A",
+    "yellow_a": "Yellow A",
+    "yellow-a": "Yellow A",
+    "yellowa": "Yellow A",
+    "capsicum / yellow a": "Yellow A",
+    "yellow grade a": "Yellow A",
+    # Yellow B
     "yellow b": "Yellow B",
+    "yellow_b": "Yellow B",
+    "yellow-b": "Yellow B",
+    "yellowb": "Yellow B",
+    "capsicum / yellow b": "Yellow B",
+    "yellow grade b": "Yellow B",
+    # Yellow C
+    "yellow c": "Yellow C",
+    "yellow_c": "Yellow C",
+    "yellow-c": "Yellow C",
+    "yellowc": "Yellow C",
+    "capsicum / yellow c": "Yellow C",
+    "yellow grade c": "Yellow C",
+    # Orange A
+    "orange a": "Orange A",
+    "orange_a": "Orange A",
+    "orange-a": "Orange A",
+    "orangea": "Orange A",
+    "capsicum / orange a": "Orange A",
+    "orange grade a": "Orange A",
+    # Orange B
+    "orange b": "Orange B",
+    "orange_b": "Orange B",
+    "orange-b": "Orange B",
+    "orangeb": "Orange B",
+    "capsicum / orange b": "Orange B",
+    "orange grade b": "Orange B",
+    # Orange C
+    "orange c": "Orange C",
+    "orange_c": "Orange C",
+    "orange-c": "Orange C",
+    "orangec": "Orange C",
+    "capsicum / orange c": "Orange C",
+    "orange grade c": "Orange C",
+    # Red A
     "red a": "Red A",
+    "red_a": "Red A",
+    "red-a": "Red A",
+    "reda": "Red A",
+    "capsicum / red a": "Red A",
+    "red grade a": "Red A",
+    # Red B
     "red b": "Red B",
+    "red_b": "Red B",
+    "red-b": "Red B",
+    "redb": "Red B",
+    "capsicum / red b": "Red B",
+    "red grade b": "Red B",
+    # Red C
     "red c": "Red C",
-    "capsicum / medium": "Medium",
-    "other / medium": "Medium",
-    "medium": "Medium",
-    "capsicum / faq": "FAQ",
-    "other / faq": "FAQ",
-    "faq": "FAQ",
-    "capsicum / local": "Local",
-    "other / local": "Local",
-    "local": "Local",
+    "red_c": "Red C",
+    "red-c": "Red C",
+    "redc": "Red C",
+    "capsicum / red c": "Red C",
+    "red grade c": "Red C",
 }
 
 
-def _clean_label_casing(raw_text: str) -> str:
-    """Fallback cleaner when an API variety/grade isn't explicitly listed in VARIETY_GRADE_MAP."""
-    parts = [p.strip() for p in raw_text.split("/") if p.strip()]
-    if not parts:
-        return raw_text.strip()
-    if len(parts) == 2 and parts[0].lower() in {"capsicum", "other", "bell pepper"}:
-        label = parts[1]
-    else:
-        label = " / ".join(parts)
-    return VARIETY_GRADE_MAP.get(label.lower(), label.title())
+def _normalize_grade_token(raw_val) -> str | None:
+    """
+    Map known equivalent backend labels to one of the 12 canonical frontend grades.
+    Returns None if absent or not matching one of the 12 supported grades.
+    """
+    if raw_val is None or pd.isna(raw_val):
+        return None
+    text = str(raw_val).strip()
+    if not text or text.lower() in {"none", "null", "nan"}:
+        return None
+
+    lower_full = " ".join(text.lower().split())
+    if lower_full in VARIETY_ALIAS_MAP:
+        return VARIETY_ALIAS_MAP[lower_full]
+
+    parts = [p.strip() for p in text.split("/") if p.strip()]
+    for part in reversed(parts):
+        key = " ".join(part.lower().split())
+        if key in VARIETY_ALIAS_MAP:
+            return VARIETY_ALIAS_MAP[key]
+
+    return None
 
 
 def _extract_variety_grade(df: pd.DataFrame) -> pd.Series:
-    """Return clean real variety/grade labels from API fields, or None when absent."""
+    """Extract clean canonical grade labels (from the 12 supported grades) or None when absent."""
     parts = []
     for col in ("variety", "grade", "Variety_Grade"):
         if col in df.columns:
@@ -118,17 +217,7 @@ def _extract_variety_grade(df: pd.DataFrame) -> pd.Series:
         )
         combined = pd.Series(combined, index=df.index, dtype="object")
 
-    def _map_val(val):
-        if pd.isna(val) or val is None:
-            return None
-        key = str(val).strip().lower()
-        if not key or key in {"none", "null", "nan"}:
-            return None
-        if key in VARIETY_GRADE_MAP:
-            return VARIETY_GRADE_MAP[key]
-        return _clean_label_casing(str(val))
-
-    return combined.apply(_map_val)
+    return combined.apply(_normalize_grade_token)
 
 
 def _fetch_raw_records(commodity: str = "Capsicum", days: int = 365) -> list[dict]:
