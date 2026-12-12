@@ -433,3 +433,21 @@ if st.button("🗑️ Wipe Old CSV & Reset DB"):
         columns=["Date", "City", "Variety_Grade", "Modal_Price_Kg", "Arrivals_Tonnes", "Freight_Quote_Kg"]
     )
     st.rerun()
+resolved_df, stale_alerts = resolve_latest_city_prices(db_df, active_date)
+
+for alert in stale_alerts:
+    city = alert["city"]
+    latest_dt = alert["latest_date"]
+    if latest_dt:
+        st.warning(f"No available prices yet for {city} on {active_date} — using latest real data from {latest_dt}.")
+    else:
+        st.warning(f"No available prices yet for {city} on {active_date}.")
+
+if not resolved_df.empty:
+    arb_df = calculate_spatial_arbitrage(resolved_df, freight_multiplier=freight_multiplier)
+    arb_df = arb_df.merge(
+        resolved_df[["City", "Source_Date", "Price_Status"]],
+        on="City",
+        how="left",
+    )
+    st.dataframe(arb_df, use_container_width=True)
