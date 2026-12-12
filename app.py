@@ -4,6 +4,7 @@ import streamlit as st
 
 from analytics import (
     TARGET_CITIES,
+    VARIETY_GRADE_OPTIONS,
     add_forecasting_metrics,
     calculate_spatial_arbitrage,
     load_auto_mandi_data,
@@ -134,13 +135,8 @@ selected_date_obj = st.sidebar.date_input(
 )
 active_date = selected_date_obj.isoformat()
 
-varieties = (
-    sorted([v for v in raw_db_df["Variety_Grade"].dropna().unique().tolist() if v is not None])
-    if not raw_db_df.empty
-    else []
-)
 has_none_variety = (not raw_db_df.empty) and raw_db_df["Variety_Grade"].isna().any()
-variety_options = ["All"] + varieties + (["None"] if has_none_variety else [])
+variety_options = ["All"] + VARIETY_GRADE_OPTIONS + (["None"] if has_none_variety else [])
 selected_variety = st.sidebar.selectbox("Variety / Grade", options=variety_options, index=0)
 
 st.sidebar.divider()
