@@ -183,3 +183,34 @@ def fetch_historical_mandi_data(commodity="Capsicum", days=365):
     grouped["Modal_Price_Kg"] = grouped["Modal_Price_Kg"].round(2)
 
     return grouped[["Date", "City", "Variety_Grade", "Modal_Price_Kg", "Arrivals_Tonnes", "Freight_Quote_Kg"]]
+def resolve_latest_city_prices(df, target_date):
+    target_str = str(target_date)
+    cities = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
+    if df is None or df.empty:
+        return pd.DataFrame(), [{"city": c, "latest_date": None} for c in cities]
+
+    work = df.copy()
+    work["Date_str"] = work["Date"].astype(str)
+    work = work[work["Date_str"] <= target_str].sort_values("Date_str")
+
+    rows = []
+    stale_alerts = []
+
+    for city in cities:
+        city_rows = work[work["City"] == city]
+        if city_rows.empty:
+            stale_alerts.append({"city": city, "latest_date": None})
+            continue
+
+        latest = city_rows.iloc[-1].to_dict()
+        source_date = latest["Date_str"]
+        is_current = source_date == target_str
+        latest["Source_Date"] = source_date
+        latest["Is_Current_Date"] = is_current
+        latest["Price_Status"] = "Live" if is_current else f"From {source_date}"
+        rows.append(latest)
+
+        if not is_current:
+            stale_alerts.append({"city": city, "latest_date": source_date})
+
+    return pd.DataFrame(rows), stale_alerts
