@@ -55,9 +55,46 @@ DEFAULT_FREIGHT = {
     "Delhi": 12.20,
 }
 
+VARIETY_GRADE_MAP = {
+    "capsicum / grade a": "Green A",
+    "grade a": "Green A",
+    "green_a": "Green A",
+    "green a": "Green A",
+    "capsicum / grade b": "Green B",
+    "grade b": "Green B",
+    "green_b": "Green B",
+    "green b": "Green B",
+    "yellow a": "Yellow A",
+    "yellow b": "Yellow B",
+    "red a": "Red A",
+    "red b": "Red B",
+    "red c": "Red C",
+    "capsicum / medium": "Medium",
+    "other / medium": "Medium",
+    "medium": "Medium",
+    "capsicum / faq": "FAQ",
+    "other / faq": "FAQ",
+    "faq": "FAQ",
+    "capsicum / local": "Local",
+    "other / local": "Local",
+    "local": "Local",
+}
+
+
+def _clean_label_casing(raw_text: str) -> str:
+    """Fallback cleaner when an API variety/grade isn't explicitly listed in VARIETY_GRADE_MAP."""
+    parts = [p.strip() for p in raw_text.split("/") if p.strip()]
+    if not parts:
+        return raw_text.strip()
+    if len(parts) == 2 and parts[0].lower() in {"capsicum", "other", "bell pepper"}:
+        label = parts[1]
+    else:
+        label = " / ".join(parts)
+    return VARIETY_GRADE_MAP.get(label.lower(), label.title())
+
 
 def _extract_variety_grade(df: pd.DataFrame) -> pd.Series:
-    """Return real variety/grade if present in API response, else None."""
+    """Return clean real variety/grade labels from API fields, or None when absent."""
     parts = []
     for col in ("variety", "grade", "Variety_Grade"):
         if col in df.columns:
@@ -75,13 +112,23 @@ def _extract_variety_grade(df: pd.DataFrame) -> pd.Series:
     combined = parts[0]
     for extra in parts[1:]:
         combined = np.where(
-            combined.notna() & extra.notna() & (combined != extra),
+            combined.notna() & extra.notna() & (combined.str.lower() != extra.str.lower()),
             combined.astype(str) + " / " + extra.astype(str),
             combined.fillna(extra),
         )
         combined = pd.Series(combined, index=df.index, dtype="object")
 
-    return combined.where(combined.notna(), None)
+    def _map_val(val):
+        if pd.isna(val) or val is None:
+            return None
+        key = str(val).strip().lower()
+        if not key or key in {"none", "null", "nan"}:
+            return None
+        if key in VARIETY_GRADE_MAP:
+            return VARIETY_GRADE_MAP[key]
+        return _clean_label_casing(str(val))
+
+    return combined.apply(_map_val)
 
 
 def _fetch_raw_records(commodity: str = "Capsicum", days: int = 365) -> list[dict]:
@@ -114,7 +161,9 @@ def _fetch_raw_records(commodity: str = "Capsicum", days: int = 365) -> list[dic
     return records
 
 
-def load_auto_mandi_data(commodity: str = "Capsicum", days: int = 365, run_day: str | None = None) -> pd.DataFrame:
+def load_auto_mandi_data(
+    commodity: str = "Capsicum", days: int = 365, run_day: str | None = None
+) -> pd.DataFrame:
     """
     Pulls real API data automatically (keyed by run_day so a new day triggers a fresh pull).
     Never invents prices or fabricates missing rows.
@@ -158,9 +207,10 @@ def load_auto_mandi_data(commodity: str = "Capsicum", days: int = 365, run_day: 
     df = df[df["Modal_Price_Kg"] > 0].copy()
     df["Modal_Price_Kg"] = df["Modal_Price_Kg"].round(2)
 
-    # Deduplicate exact real records while preserving all distinct varieties/grades
     dedup_cols = ["Date", "City", "Market", "Variety_Grade", "Modal_Price_Kg"]
-    df = df.drop_duplicates(subset=dedup_cols, keep="last").sort_values(["Date", "City", "Variety_Grade"])
+    df = df.drop_duplicates(subset=dedup_cols, keep="last").sort_values(
+        ["Date", "City", "Variety_Grade"]
+    )
     return df[cols].reset_index(drop=True)
 
 
@@ -216,19 +266,21 @@ def calculate_spatial_arbitrage(df: pd.DataFrame, freight_multiplier: float = 1.
         gross_deductions = cess_comm + transit_shrink
         net_margin = price - effective_freight - gross_deductions - packaging
 
-        results.append({
-            "Date": row.get("Date"),
-            "Source_Date": row.get("Source_Date", row.get("Date")),
-            "Price_Status": row.get("Price_Status", "Live"),
-            "City": row["City"],
-            "Variety_Grade": row.get("Variety_Grade"),
-            "Modal_Price_Kg": round(price, 2),
-            "Arrivals_Tonnes": row.get("Arrivals_Tonnes"),
-            "Effective_Freight": round(effective_freight, 2),
-            "Gross_Deductions": round(gross_deductions, 2),
-            "Packaging_Cost_Kg": packaging,
-            "Net_Margin_Kg": round(net_margin, 2),
-        })
+        results.append(
+            {
+                "Date": row.get("Date"),
+                "Source_Date": row.get("Source_Date", row.get("Date")),
+                "Price_Status": row.get("Price_Status", "Live"),
+                "City": row["City"],
+                "Variety_Grade": row.get("Variety_Grade"),
+                "Modal_Price_Kg": round(price, 2),
+                "Arrivals_Tonnes": row.get("Arrivals_Tonnes"),
+                "Effective_Freight": round(effective_freight, 2),
+                "Gross_Deductions": round(gross_deductions, 2),
+                "Packaging_Cost_Kg": packaging,
+                "Net_Margin_Kg": round(net_margin, 2),
+            }
+        )
 
     res_df = pd.DataFrame(results)
     blr_rows = res_df[res_df["City"] == "Bangalore"]
