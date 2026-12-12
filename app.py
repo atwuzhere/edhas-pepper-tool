@@ -16,7 +16,7 @@ st.set_page_config(
     layout="wide",
 )
 
-# Pastel sage-green & soft yellow theme
+# Pastel sage-green & soft yellow theme + full-width sidebar tabs
 st.markdown(
     """
     <style>
@@ -43,6 +43,36 @@ st.markdown(
             background-color: rgba(255, 255, 255, 0.85);
             border-radius: 10px;
             padding: 4px;
+        }
+
+        /* Full-width card tabs in the sidebar (hiding radio circles) */
+        section[data-testid="stSidebar"] div[role="radiogroup"] {
+            gap: 8px;
+            width: 100%;
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] > label {
+            width: 100%;
+            background-color: rgba(255, 255, 255, 0.65);
+            border: 1px solid #c4dac0;
+            border-radius: 10px;
+            padding: 11px 14px;
+            margin: 0;
+            cursor: pointer;
+            transition: all 0.15s ease-in-out;
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] > label:hover {
+            background-color: #f6f8de;
+            border-color: #9ebc98;
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] > label[data-checked="true"],
+        section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) {
+            background-color: #cde3c8;
+            border: 1.5px solid #5e8c5a;
+            font-weight: 700;
+            box-shadow: 0 2px 5px rgba(45, 75, 48, 0.10);
+        }
+        section[data-testid="stSidebar"] div[role="radiogroup"] > label > div:first-child {
+            display: none !important;
         }
     </style>
     """,
@@ -84,23 +114,8 @@ today_str = date.today().isoformat()
 raw_db_df = get_auto_mandi_df(run_day=today_str, commodity="Capsicum", days=365)
 forecast_db_df = add_forecasting_metrics(raw_db_df)
 
-# Sidebar navigation & filters
-st.sidebar.title("🫑 Navigation")
-nav_options = [
-    "📊 Overall Decision",
-    "🚚 Bangalore",
-    "🚚 Chennai",
-    "🚚 Hyderabad",
-    "🚚 Mumbai",
-    "🚚 Delhi",
-    "❄️ Cold Storage",
-    "📈 Historical & Forecasts",
-]
-active_page = st.sidebar.radio("Go to", options=nav_options, index=0)
-
-st.sidebar.divider()
-st.sidebar.subheader("Filters & Freight")
-
+# 1. SIDEBAR CONTROLS AT THE TOP
+st.sidebar.title("🫑 Market Controls")
 freight_multiplier = st.sidebar.slider(
     "Freight Multiplier", min_value=0.5, max_value=2.5, value=1.0, step=0.05
 )
@@ -123,6 +138,27 @@ has_none_variety = (not raw_db_df.empty) and raw_db_df["Variety_Grade"].isna().a
 variety_options = ["All"] + varieties + (["None"] if has_none_variety else [])
 selected_variety = st.sidebar.selectbox("Variety / Grade", options=variety_options, index=0)
 
+st.sidebar.divider()
+
+# 2. FULL-WIDTH SIDEBAR TABS UNDER THE SLIDERS & FILTERS
+st.sidebar.subheader("Views")
+nav_options = [
+    "📊 Overall Decision",
+    "🚚 Bangalore",
+    "🚚 Chennai",
+    "🚚 Hyderabad",
+    "🚚 Mumbai",
+    "🚚 Delhi",
+    "❄️ Cold Storage",
+    "📈 Historical & Forecasts",
+]
+active_page = st.sidebar.radio(
+    "Navigation",
+    options=nav_options,
+    index=0,
+    label_visibility="collapsed",
+)
+
 # Resolve per-city latest real records up to active_date
 resolved_df, stale_alerts = resolve_latest_city_prices(raw_db_df, active_date)
 if not resolved_df.empty and selected_variety != "All":
@@ -140,7 +176,7 @@ st.caption(
 )
 st.divider()
 
-# 1. OVERALL DECISION PAGE
+# OVERALL DECISION PAGE
 if active_page == "📊 Overall Decision":
     st.subheader(f"📊 Overall Decision — Who Profits Where ({active_date})")
 
@@ -173,7 +209,7 @@ if active_page == "📊 Overall Decision":
         st.markdown("#### Complete Multi-Location Profit Ledger")
         st.dataframe(ranked_df, use_container_width=True, hide_index=True)
 
-# 2. INDIVIDUAL CITY PAGES FROM SIDEBAR
+# INDIVIDUAL CITY PAGES
 elif active_page.startswith("🚚 "):
     city_name = active_page.replace("🚚 ", "").strip()
     st.subheader(f"🚚 {city_name} — Market & Profit Breakdown ({active_date})")
@@ -213,7 +249,7 @@ elif active_page.startswith("🚚 "):
                 chart_df = city_hist.groupby("Date")[["Modal_Price_Kg", "MA_7_Days"]].median()
                 st.line_chart(chart_df)
 
-# 3. COLD STORAGE PAGE
+# COLD STORAGE PAGE
 elif active_page == "❄️ Cold Storage":
     st.subheader("❄️ Cold Storage Break-Even Simulator")
     if resolved_df.empty:
@@ -235,7 +271,7 @@ elif active_page == "❄️ Cold Storage":
         st.line_chart(curve_df.set_index("Hold_Days")["Required_Market_Price_Kg"])
         st.dataframe(curve_df, use_container_width=True, hide_index=True)
 
-# 4. HISTORICAL & FORECASTS PAGE
+# HISTORICAL & FORECASTS PAGE
 elif active_page == "📈 Historical & Forecasts":
     st.subheader("📈 Historical Database & Forecasts")
     if forecast_db_df.empty:
