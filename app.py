@@ -303,3 +303,47 @@ elif active_page == "📈 Historical & Forecasts":
 
         st.markdown("#### Complete Historical & Forecast Ledger")
         st.dataframe(hist_view, use_container_width=True, hide_index=True)
+# TEMPORARY RAW API CHECK (delete once inspected)
+with st.expander("🔍 Debug: Raw API Check (Mumbai / Hyderabad / Chennai)"):
+    import requests
+    from analytics import MARKET_TO_CITY, STATE_TO_CITY, _extract_variety_grade
+
+    raw_rows = []
+    for state in STATE_TO_CITY:
+        try:
+            r = requests.get(
+                f"https://mandi-api.onrender.com/v1/prices/history?commodity=Capsicum&state={state}&days=30",
+                timeout=15,
+            )
+            if r.status_code == 200:
+                raw_rows.extend(r.json().get("data", []))
+        except Exception:
+            pass
+    try:
+        r = requests.get("https://mandi-api.onrender.com/v1/prices?commodity=Capsicum&limit=2000", timeout=15)
+        if r.status_code == 200:
+            raw_rows.extend(r.json().get("data", []))
+    except Exception:
+        pass
+
+    dbg = pd.DataFrame(raw_rows)
+    if dbg.empty:
+        st.write("API returned 0 rows total.")
+    else:
+        m_col = dbg["market"] if "market" in dbg.columns else pd.Series([None] * len(dbg))
+        s_col = dbg["state"] if "state" in dbg.columns else pd.Series([None] * len(dbg))
+        dbg["Mapped_City"] = m_col.map(MARKET_TO_CITY).fillna(s_col.map(STATE_TO_CITY))
+        dbg["Clean_Date"] = pd.to_datetime(dbg.get("arrival_date"), errors="coerce").dt.strftime("%Y-%m-%d")
+        dbg["Price_Kg"] = pd.to_numeric(dbg.get("modal_price"), errors="coerce") / 100.0
+        dbg["Norm_Grade"] = _extract_variety_grade(dbg)
+
+        for city in ["Mumbai", "Hyderabad", "Chennai"]:
+            sub = dbg[dbg["Mapped_City"] == city]
+            st.write(f"**{city}** — {len(sub)} raw rows | Latest dates: {sorted(sub['Clean_Date'].dropna().unique())[-5:]}")
+            if not sub.empty:
+                st.dataframe(sub.tail(10), use_container_width=True, hide_index=True)
+
+        unmapped = dbg[dbg["Mapped_City"].isna()]
+        st.write(f"**Unmapped rows:** {len(unmapped)}")
+        if not unmapped.empty:
+            st.dataframe(unmapped.tail(15), use_container_width=True, hide_index=True)
