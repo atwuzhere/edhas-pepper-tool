@@ -16,7 +16,7 @@ st.set_page_config(
     layout="wide",
 )
 
-# Pastel sage-green & soft yellow theme + full-width sidebar tabs
+# Pastel sage-green & soft yellow theme + full-width sidebar tab buttons
 st.markdown(
     """
     <style>
@@ -45,34 +45,39 @@ st.markdown(
             padding: 4px;
         }
 
-        /* Full-width card tabs in the sidebar (hiding radio circles) */
-        section[data-testid="stSidebar"] div[role="radiogroup"] {
-            gap: 8px;
+        /* Full-width clickable tab buttons in the sidebar */
+        section[data-testid="stSidebar"] button[kind="secondary"] {
             width: 100%;
-        }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label {
-            width: 100%;
-            background-color: rgba(255, 255, 255, 0.65);
+            justify-content: flex-start;
+            background-color: rgba(255, 255, 255, 0.72);
+            color: #1f2d21;
             border: 1px solid #c4dac0;
             border-radius: 10px;
-            padding: 11px 14px;
-            margin: 0;
-            cursor: pointer;
-            transition: all 0.15s ease-in-out;
+            padding: 0.65rem 0.9rem;
+            font-weight: 500;
+            text-align: left;
         }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label:hover {
+        section[data-testid="stSidebar"] button[kind="secondary"]:hover {
             background-color: #f6f8de;
             border-color: #9ebc98;
+            color: #1f2d21;
         }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label[data-checked="true"],
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label:has(input:checked) {
-            background-color: #cde3c8;
-            border: 1.5px solid #5e8c5a;
+        section[data-testid="stSidebar"] button[kind="primary"] {
+            width: 100%;
+            justify-content: flex-start;
+            background-color: #5e8c5a;
+            color: #ffffff;
+            border: 1.5px solid #4a7347;
+            border-radius: 10px;
+            padding: 0.65rem 0.9rem;
             font-weight: 700;
-            box-shadow: 0 2px 5px rgba(45, 75, 48, 0.10);
+            text-align: left;
+            box-shadow: 0 2px 5px rgba(45, 75, 48, 0.14);
         }
-        section[data-testid="stSidebar"] div[role="radiogroup"] > label > div:first-child {
-            display: none !important;
+        section[data-testid="stSidebar"] button[kind="primary"]:hover {
+            background-color: #527d4e;
+            border-color: #436940;
+            color: #ffffff;
         }
     </style>
     """,
@@ -114,7 +119,7 @@ today_str = date.today().isoformat()
 raw_db_df = get_auto_mandi_df(run_day=today_str, commodity="Capsicum", days=365)
 forecast_db_df = add_forecasting_metrics(raw_db_df)
 
-# 1. SIDEBAR CONTROLS AT THE TOP
+# 1. SIDEBAR CONTROLS & SLIDERS AT THE TOP
 st.sidebar.title("🫑 Market Controls")
 freight_multiplier = st.sidebar.slider(
     "Freight Multiplier", min_value=0.5, max_value=2.5, value=1.0, step=0.05
@@ -140,7 +145,7 @@ selected_variety = st.sidebar.selectbox("Variety / Grade", options=variety_optio
 
 st.sidebar.divider()
 
-# 2. FULL-WIDTH SIDEBAR TABS UNDER THE SLIDERS & FILTERS
+# 2. FULL-WIDTH CLICKABLE TAB BUTTONS UNDER THE SLIDERS
 st.sidebar.subheader("Views")
 nav_options = [
     "📊 Overall Decision",
@@ -152,12 +157,22 @@ nav_options = [
     "❄️ Cold Storage",
     "📈 Historical & Forecasts",
 ]
-active_page = st.sidebar.radio(
-    "Navigation",
-    options=nav_options,
-    index=0,
-    label_visibility="collapsed",
-)
+
+if "active_page" not in st.session_state or st.session_state.active_page not in nav_options:
+    st.session_state.active_page = nav_options[0]
+
+for option in nav_options:
+    is_active = st.session_state.active_page == option
+    if st.sidebar.button(
+        option,
+        key=f"nav_{option}",
+        use_container_width=True,
+        type="primary" if is_active else "secondary",
+    ):
+        st.session_state.active_page = option
+        st.rerun()
+
+active_page = st.session_state.active_page
 
 # Resolve per-city latest real records up to active_date
 resolved_df, stale_alerts = resolve_latest_city_prices(raw_db_df, active_date)
