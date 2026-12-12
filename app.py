@@ -16,14 +16,33 @@ st.set_page_config(
     layout="wide",
 )
 
+# Pastel sage-green & soft yellow theme
 st.markdown(
     """
     <style>
-        .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+        .stApp {
+            background: linear-gradient(160deg, #eef6ec 0%, #f7f8e8 55%, #fcf9e3 100%);
+            color: #1f2d21;
+        }
+        section[data-testid="stSidebar"] {
+            background-color: #e3efe0;
+            border-right: 1px solid #c9dec4;
+        }
+        .block-container {
+            padding-top: 1.5rem;
+            padding-bottom: 2rem;
+        }
         div[data-testid="stMetric"] {
-            border: 1px solid rgba(128, 128, 128, 0.22);
+            background-color: rgba(255, 255, 255, 0.78);
+            border: 1px solid #c6dcc1;
+            border-radius: 12px;
+            padding: 14px 16px;
+            box-shadow: 0 2px 6px rgba(45, 75, 48, 0.06);
+        }
+        div[data-testid="stDataFrame"] {
+            background-color: rgba(255, 255, 255, 0.85);
             border-radius: 10px;
-            padding: 12px 16px;
+            padding: 4px;
         }
     </style>
     """,
@@ -65,8 +84,23 @@ today_str = date.today().isoformat()
 raw_db_df = get_auto_mandi_df(run_day=today_str, commodity="Capsicum", days=365)
 forecast_db_df = add_forecasting_metrics(raw_db_df)
 
-# Sidebar controls
-st.sidebar.header("Filters & Assumptions")
+# Sidebar navigation & filters
+st.sidebar.title("🫑 Navigation")
+nav_options = [
+    "📊 Overall Decision",
+    "🚚 Bangalore",
+    "🚚 Chennai",
+    "🚚 Hyderabad",
+    "🚚 Mumbai",
+    "🚚 Delhi",
+    "❄️ Cold Storage",
+    "📈 Historical & Forecasts",
+]
+active_page = st.sidebar.radio("Go to", options=nav_options, index=0)
+
+st.sidebar.divider()
+st.sidebar.subheader("Filters & Freight")
+
 freight_multiplier = st.sidebar.slider(
     "Freight Multiplier", min_value=0.5, max_value=2.5, value=1.0, step=0.05
 )
@@ -99,16 +133,17 @@ if not resolved_df.empty and selected_variety != "All":
 
 arb_df = calculate_spatial_arbitrage(resolved_df, freight_multiplier=freight_multiplier)
 
-# Header banner
+# Top banner
 st.title("🫑 Bell Pepper Spatial Arbitrage")
-st.caption(f"Automatic daily API sync ({today_str}) • Active Date: **{active_date}** • Variety/Grade: **{selected_variety}**")
+st.caption(
+    f"Auto-synced daily ({today_str}) • Active Date: **{active_date}** • Variety/Grade: **{selected_variety}**"
+)
 st.divider()
 
-tab_overall, tab_cities, tab_storage, tab_history = st.tabs(
-    ["📊 Overall Decision", "🚚 City Views", "❄️ Cold Storage", "📈 Historical & Forecasts"]
-)
+# 1. OVERALL DECISION PAGE
+if active_page == "📊 Overall Decision":
+    st.subheader(f"📊 Overall Decision — Who Profits Where ({active_date})")
 
-with tab_overall:
     for alert in stale_alerts:
         city_name = alert["city"]
         latest_dt = alert["latest_date"]
@@ -122,35 +157,65 @@ with tab_overall:
     if arb_df.empty:
         st.info("No real API records match the selected date and variety/grade filter.")
     else:
-        best_row = arb_df.sort_values("Net_Margin_Kg", ascending=False).iloc[0]
+        ranked_df = arb_df.sort_values("Net_Margin_Kg", ascending=False).reset_index(drop=True)
+        best_row = ranked_df.iloc[0]
+
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Best Target City", str(best_row["City"]), f"₹{best_row['Net_Margin_Kg']:.2f}/kg net")
+        m1.metric("Highest Profit City", str(best_row["City"]), f"₹{best_row['Net_Margin_Kg']:.2f}/kg net")
         m2.metric("Modal Price", f"₹{best_row['Modal_Price_Kg']:.2f}/kg", f"Source: {best_row['Source_Date']}")
         m3.metric("Spread vs Bangalore", f"₹{best_row['Spread_vs_Bangalore']:.2f}/kg")
-        m4.metric("Active Rows", str(len(arb_df)), f"{len(stale_alerts)} stale/missing alert(s)")
+        m4.metric("Active Markets", str(len(ranked_df)), f"{len(stale_alerts)} alert(s)")
 
-        st.subheader("Multi-Location Arbitrage Ledger")
-        st.dataframe(arb_df, use_container_width=True, hide_index=True)
+        st.markdown("#### Net Profit Comparison by City (₹/kg)")
+        profit_chart = ranked_df.groupby("City", as_index=True)["Net_Margin_Kg"].median()
+        st.bar_chart(profit_chart)
 
-with tab_cities:
-    if arb_df.empty:
-        st.info("No city records available for this filter.")
+        st.markdown("#### Complete Multi-Location Profit Ledger")
+        st.dataframe(ranked_df, use_container_width=True, hide_index=True)
+
+# 2. INDIVIDUAL CITY PAGES FROM SIDEBAR
+elif active_page.startswith("🚚 "):
+    city_name = active_page.replace("🚚 ", "").strip()
+    st.subheader(f"🚚 {city_name} — Market & Profit Breakdown ({active_date})")
+
+    city_alert = next((a for a in stale_alerts if a["city"] == city_name), None)
+    if city_alert:
+        if city_alert["latest_date"]:
+            st.warning(
+                f"No available prices yet for **{city_name}** on **{active_date}** — showing latest real price from **{city_alert['latest_date']}**."
+            )
+        else:
+            st.warning(f"No available prices yet for **{city_name}** on **{active_date}**.")
+
+    c_df = arb_df[arb_df["City"] == city_name] if not arb_df.empty else pd.DataFrame()
+    if c_df.empty:
+        st.info(f"No matching records available for **{city_name}** under the current filter.")
     else:
-        city_tabs = st.tabs(TARGET_CITIES)
-        for idx, city_name in enumerate(TARGET_CITIES):
-            with city_tabs[idx]:
-                c_df = arb_df[arb_df["City"] == city_name]
-                if c_df.empty:
-                    st.warning(f"No available prices yet for **{city_name}** on **{active_date}**.")
-                else:
-                    top_c = c_df.iloc[0]
-                    cc1, cc2, cc3 = st.columns(3)
-                    cc1.metric("Modal Price", f"₹{top_c['Modal_Price_Kg']:.2f}/kg", str(top_c["Price_Status"]))
-                    cc2.metric("Net Margin", f"₹{top_c['Net_Margin_Kg']:.2f}/kg")
-                    cc3.metric("Effective Freight", f"₹{top_c['Effective_Freight']:.2f}/kg")
-                    st.dataframe(c_df, use_container_width=True, hide_index=True)
+        top_c = c_df.sort_values("Net_Margin_Kg", ascending=False).iloc[0]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Modal Price", f"₹{top_c['Modal_Price_Kg']:.2f}/kg", str(top_c["Price_Status"]))
+        c2.metric("Net Margin", f"₹{top_c['Net_Margin_Kg']:.2f}/kg")
+        c3.metric("Effective Freight", f"₹{top_c['Effective_Freight']:.2f}/kg")
+        c4.metric("Spread vs Bangalore", f"₹{top_c['Spread_vs_Bangalore']:.2f}/kg")
 
-with tab_storage:
+        st.markdown(f"#### {city_name} Variety & Grade Ledger")
+        st.dataframe(c_df, use_container_width=True, hide_index=True)
+
+        if not forecast_db_df.empty:
+            city_hist = forecast_db_df[forecast_db_df["City"] == city_name].copy()
+            if selected_variety == "None":
+                city_hist = city_hist[city_hist["Variety_Grade"].isna()]
+            elif selected_variety != "All":
+                city_hist = city_hist[city_hist["Variety_Grade"] == selected_variety]
+
+            if not city_hist.empty:
+                st.markdown(f"#### {city_name} Historical Price vs 7-Day Moving Average")
+                chart_df = city_hist.groupby("Date")[["Modal_Price_Kg", "MA_7_Days"]].median()
+                st.line_chart(chart_df)
+
+# 3. COLD STORAGE PAGE
+elif active_page == "❄️ Cold Storage":
+    st.subheader("❄️ Cold Storage Break-Even Simulator")
     if resolved_df.empty:
         st.info("No base price available to compute the cold storage curve.")
     else:
@@ -170,7 +235,9 @@ with tab_storage:
         st.line_chart(curve_df.set_index("Hold_Days")["Required_Market_Price_Kg"])
         st.dataframe(curve_df, use_container_width=True, hide_index=True)
 
-with tab_history:
+# 4. HISTORICAL & FORECASTS PAGE
+elif active_page == "📈 Historical & Forecasts":
+    st.subheader("📈 Historical Database & Forecasts")
     if forecast_db_df.empty:
         st.info("No historical records returned by the API.")
     else:
@@ -184,8 +251,8 @@ with tab_history:
             index="Date", columns="City", values="Modal_Price_Kg", aggfunc="median"
         )
         if not pivot_prices.empty:
-            st.subheader("Modal Price Trend by City (₹/kg)")
+            st.markdown("#### Modal Price Trend by City (₹/kg)")
             st.line_chart(pivot_prices)
 
-        st.subheader("Historical & Forecast Ledger")
+        st.markdown("#### Complete Historical & Forecast Ledger")
         st.dataframe(hist_view, use_container_width=True, hide_index=True)
