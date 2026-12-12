@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import requests
 
-# Shared market-to-city mapping dictionary
+# Strict market-to-city mapping (avoids cross-state price distortion)
 MARKET_TO_CITY = {
     # Bangalore (Karnataka)
     "Binny Mill (FF&V) Bengaluru APMC": "Bangalore",
@@ -13,14 +13,12 @@ MARKET_TO_CITY = {
     "Malur APMC": "Bangalore",
     "Chintamani APMC": "Bangalore",
     "Bagepalli APMC": "Bangalore",
-    # Mumbai (Maharashtra + Central West proxy)
+    # Mumbai (Maharashtra)
     "Pune APMC": "Mumbai",
     "Vashi APMC": "Mumbai",
     "Mumbai APMC": "Mumbai",
     "Nashik APMC": "Mumbai",
-    "Indore(F&V) APMC": "Mumbai",
-    "Ujjain(F&V) APMC": "Mumbai",
-    # Delhi (Punjab / UP Northern Belt proxies + Delhi)
+    # Delhi (NCR + Northern Belt proxies)
     "APMC Azadpur": "Delhi",
     "Azadpur APMC": "Delhi",
     "APMC Keshopur": "Delhi",
@@ -30,14 +28,11 @@ MARKET_TO_CITY = {
     "Khanna APMC": "Delhi",
     "Aligarh APMC": "Delhi",
     "Barabanki APMC": "Delhi",
-    # Hyderabad (South-Central proxies)
+    # Hyderabad (South-Central)
     "Kalaburagi APMC": "Hyderabad",
-    "Gadarwada (F&V) APMC": "Hyderabad",
-    "Narmadapuram (F&V) APMC": "Hyderabad",
-    # Chennai (Southern proxies)
+    # Chennai (Southern)
     "Mysuru APMC": "Chennai",
     "Davangere APMC": "Chennai",
-    "Shivpuri(F&V) APMC": "Chennai",
 }
 
 DEFAULT_FREIGHT = {
@@ -123,7 +118,7 @@ def fetch_live_mandi_prices(commodity="Capsicum", limit=500):
         return []
 
 def fetch_historical_mandi_data(commodity="Capsicum", days=365):
-    states = ["Karnataka", "Maharashtra", "Punjab", "Uttar Pradesh", "Madhya Pradesh"]
+    states = ["Karnataka", "Maharashtra", "Punjab", "Uttar Pradesh", "Telangana", "Tamil Nadu"]
     all_records = []
 
     for state in states:
@@ -154,7 +149,8 @@ def fetch_historical_mandi_data(commodity="Capsicum", days=365):
         "Maharashtra": "Mumbai",
         "Punjab": "Delhi",
         "Uttar Pradesh": "Delhi",
-        "Madhya Pradesh": "Hyderabad",
+        "Telangana": "Hyderabad",
+        "Tamil Nadu": "Chennai",
     }
     raw_df["City"] = raw_df["City"].fillna(raw_df["state"].map(state_fallback))
     raw_df = raw_df.dropna(subset=["City", "arrival_date", "modal_price"])
@@ -170,6 +166,16 @@ def fetch_historical_mandi_data(commodity="Capsicum", days=365):
         )
         .rename(columns={"arrival_date": "Date"})
     )
+
+    # Reindex across all dates and target cities, then forward-fill per city
+    cities = ["Bangalore", "Chennai", "Hyderabad", "Mumbai", "Delhi"]
+    all_dates = sorted(grouped["Date"].unique())
+    full_idx = pd.MultiIndex.from_product([all_dates, cities], names=["Date", "City"])
+    grouped = grouped.set_index(["Date", "City"]).reindex(full_idx).reset_index()
+    grouped = grouped.sort_values(["City", "Date"])
+    grouped["Modal_Price_Kg"] = grouped.groupby("City")["Modal_Price_Kg"].ffill()
+    grouped["Market_Count"] = grouped.groupby("City")["Market_Count"].ffill().fillna(1)
+    grouped = grouped.dropna(subset=["Modal_Price_Kg"])
 
     grouped["Variety_Grade"] = "Green_A"
     grouped["Arrivals_Tonnes"] = (grouped["Market_Count"] * 12.5).round(1)
